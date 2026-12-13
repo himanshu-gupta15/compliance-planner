@@ -1,0 +1,21 @@
+# Pipeline steps. The model for each step is chosen by `optimize` and written to
+# config/selected.yaml. Steps marked optional may be switched off ("none").
+steps:
+  analyze: {max_tokens: 900, temperature: 0.0}
+  draft:   {max_tokens: 3500, temperature: 0.0}
+  verify:  {max_tokens: 1500, temperature: 0.0, optional: true}
+
+retrieval:
+  top_k: 14                 # evidence passages given to the drafter
+  per_query_k: 10
+  max_evidence_chars: 18000
+  supersession_expansion: true
+
+router:
+  max_retries: 2            # per model, before falling back to the next one
+  backoff_base_s: 0.5
+  backoff_max_s: 8
+  rate_limit_max_wait_s: 15 # wait this long for our own rate limiter, then fall back
+  circuit_failures: 5       # consecutive failures that open a model's circuit
+  circuit_cooldown_s: 30
+  request_deadline_s: 180

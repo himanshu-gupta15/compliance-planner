@@ -1,0 +1,8 @@
+# Manual corrections to document metadata found by `planner ingest`.
+# Keys are file names as they appear in data/raw. Anything set here wins.
+# Fields: issuer, date (YYYY-MM-DD), ref, title, status (in_force|amended|superseded),
+#         supersedes: [file], amends: [file], notes
+documents: {}
+#  "07_nse_circular_timeline.pdf":
+#    amends: ["05_sebi_retail_algo.pdf"]
+#    notes: "extends the implementation date"

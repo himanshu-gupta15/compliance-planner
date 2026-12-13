@@ -1,0 +1,59 @@
+# Models the system may use. Adding, removing or swapping a model is a change to
+# this file only. A model whose api_key_env is not set in the environment is
+# skipped automatically (omit api_key_env for local servers that need no key).
+#
+# api: openai     -> any OpenAI-compatible Chat Completions endpoint
+#                    (OpenAI, Groq, Together, OpenRouter, Gemini's OpenAI endpoint,
+#                     vLLM, Ollama http://localhost:11434/v1, LM Studio, ...)
+# api: anthropic  -> Anthropic Messages API (base_url https://api.anthropic.com/v1)
+#
+# Prices below are EXAMPLES: set them from your provider's current price sheet,
+# because the optimizer and the cost caps trust them.
+#
+# Optional per-model keys: timeout_s (60), max_output_tokens (4096),
+# json_mode (false: send response_format json_object), max_tokens_param
+# ("max_tokens"; some OpenAI models need "max_completion_tokens"),
+# send_temperature (true), extra_headers {}, extra_body {}, limits.max_concurrency.
+
+models:
+  - id: small-fast
+    api: openai
+    base_url: https://api.groq.com/openai/v1
+    api_key_env: GROQ_API_KEY
+    model: llama-3.1-8b-instant
+    price_per_million_tokens: {input: 0.05, output: 0.08}
+    limits: {requests_per_minute: 30, tokens_per_minute: 6000}
+
+  - id: large-open
+    api: openai
+    base_url: https://api.groq.com/openai/v1
+    api_key_env: GROQ_API_KEY
+    model: llama-3.3-70b-versatile
+    price_per_million_tokens: {input: 0.59, output: 0.79}
+    limits: {requests_per_minute: 30, tokens_per_minute: 12000}
+
+  - id: gemini-flash
+    api: openai
+    base_url: https://generativelanguage.googleapis.com/v1beta/openai
+    api_key_env: GEMINI_API_KEY
+    model: gemini-2.0-flash
+    price_per_million_tokens: {input: 0.10, output: 0.40}
+    limits: {requests_per_minute: 15, tokens_per_minute: 1000000}
+    json_mode: true
+
+  - id: claude
+    api: anthropic
+    base_url: https://api.anthropic.com/v1
+    api_key_env: ANTHROPIC_API_KEY
+    model: claude-haiku-5-5
+    price_per_million_tokens: {input: 1.00, output: 5.00}
+    limits: {requests_per_minute: 50, tokens_per_minute: 50000}
+
+  # Local model, no key needed (uncomment if Ollama is running):
+  # - id: local-qwen
+  #   api: openai
+  #   base_url: http://localhost:11434/v1
+  #   model: qwen2.5:7b-instruct
+  #   price_per_million_tokens: {input: 0, output: 0}
+  #   limits: {requests_per_minute: 1000, tokens_per_minute: 10000000, max_concurrency: 2}
+  #   timeout_s: 180
