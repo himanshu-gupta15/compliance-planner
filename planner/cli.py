@@ -141,8 +141,8 @@ def cmd_loadtest(args) -> int:
                     r = await cl.post("/v1/plan", json=body)
                     dt = (time.perf_counter() - t0) * 1000
                     j = r.json()
-                    results.append((r.status_code, dt, j.get("usage", {}).get("cost_usd", 0.0),
-                                    j.get("error", {}).get("type")))
+                    cost = j.get("usage", {}).get("cost_usd") or j.get("error", {}).get("cost_usd") or 0.0
+                    results.append((r.status_code, dt, cost, j.get("error", {}).get("type")))
 
             t0 = time.perf_counter()
             await asyncio.gather(*(one(i) for i in range(args.n)))
@@ -159,8 +159,8 @@ def cmd_loadtest(args) -> int:
         print(f"status: {codes}")
         if lat:
             print(f"latency ms p50={lat[len(lat) // 2]:.0f} p95={lat[int(len(lat) * 0.95) - 1]:.0f} max={lat[-1]:.0f}")
-        print(f"sum of per-response cost ${resp_cost:.6f} vs ledger delta ${ledger_cost:.6f} "
-              f"(diff {abs(resp_cost - ledger_cost):.2e}; failed requests may have spent too)")
+        print(f"sum of per-response cost (incl. spend of failed requests) ${resp_cost:.6f} vs ledger delta "
+              f"${ledger_cost:.6f} -> diff {abs(resp_cost - ledger_cost):.2e}")
         print("per-model peak requests / tokens in any 60s window vs limits:")
         for mid, v in after.get("per_model_peak_window", {}).items():
             if v["requests"]:

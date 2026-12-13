@@ -33,7 +33,12 @@ def load_or_build_index(settings: Settings) -> BM25Index:
     if BM25Index.exists(settings.index_dir):
         return BM25Index.load(settings.index_dir)
     log.info("no index at %s; building from %s", settings.index_dir, settings.docs_dir)
-    return build_index(settings.docs_dir, settings.index_dir, ROOT / "config" / "documents.yaml")
+    try:
+        return build_index(settings.docs_dir, settings.index_dir, ROOT / "config" / "documents.yaml")
+    except FileNotFoundError as e:
+        log.warning("%s: the service will answer 503 not_ready until documents are added and "
+                    "`planner ingest` is run", e)
+        return BM25Index([], {}, {})
 
 
 def build_components(settings: Settings | None = None, *, ledger: BudgetLedger | None = None,

@@ -64,6 +64,8 @@ class Circuit:
 
 
 class Router:
+    MAX_ROUNDS = 6
+
     def __init__(self, models: ModelsConfig, cfg: RouterConfig, ledger: BudgetLedger,
                  transport: httpx.AsyncBaseTransport | None = None,
                  rate_window_s: float = 60.0):
@@ -108,95 +110,111 @@ class Router:
         texts = [m.content for m in messages]
         est_in = estimate_input_tokens(texts)
 
-        for model_id in chain:
-            spec = self.models.get(model_id)
-            if not spec.available:
-                last_error = f"{model_id}: API key env {spec.api_key_env} not set"
-                continue
-            if not self.circuits[model_id].allow():
-                ctx.calls.append(CallRecord(step, model_id, False, error="circuit open"))
-                last_error = f"{model_id}: circuit open"
-                continue
-            limiter = self.limiters[model_id]
-            out_cap = min(max_tokens, spec.max_output_tokens)
-
-            for attempt in range(self.cfg.max_retries + 1):
-                remaining = ctx.remaining_s()
-                if remaining <= 0.5:
-                    raise DeadlineExceeded(f"request deadline reached during step {step!r}")
-                # 1. money first: refuse before spending anything
-                try:
-                    res = ctx.budget.reserve(spec, est_in, out_cap)
-                except (RequestBudgetExceeded, BudgetExhausted) as e:
-                    budget_error = e  # a cheaper fallback may still fit
-                    ctx.calls.append(CallRecord(step, model_id, False, error=e.type))
-                    break
-                # 2. rate limit: wait a bounded time, otherwise fall back
-                try:
-                    ticket = await limiter.acquire(est_in + out_cap,
-                                                   min(self.cfg.rate_limit_max_wait_s, remaining - 0.5))
-                except LocalRateLimited as e:
-                    ctx.budget.release(res)
-                    rate_limited = True
-                    last_error = f"{model_id}: {e}"
-                    ctx.calls.append(CallRecord(step, model_id, False, error="local rate limit"))
-                    break
-                # 3. the call
-                try:
-                    async with limiter.concurrency():
-                        comp = await self.providers[model_id].complete(
-                            messages, max_tokens=out_cap, temperature=temperature,
-                            json_output=json_output,
-                            timeout_s=max(1.0, min(spec.timeout_s, ctx.remaining_s() - 0.5)))
-                except ProviderTimeout as e:
-                    cost = ctx.budget.charge_worst_case(res)  # may still be billed
-                    limiter.settle(ticket, est_in + out_cap)
-                    self.circuits[model_id].failure()
-                    ctx.calls.append(CallRecord(step, model_id, False, cost_usd=cost, error="timeout"))
-                    last_error = str(e)
-                    await self._sleep(ctx, self._backoff(attempt, None))
+        # Rounds: first try every model in the chain (each waits at most
+        # rate_limit_max_wait_s for capacity). If the only obstacle was our own rate
+        # limiter, sleep until the soonest model frees up and go round again, as long
+        # as the request deadline allows. Bursts queue instead of failing.
+        for _round in range(self.MAX_ROUNDS):
+            waits: list[float] = []
+            other_failure = False
+            for model_id in chain:
+                spec = self.models.get(model_id)
+                if not spec.available:
+                    last_error = f"{model_id}: API key env {spec.api_key_env} not set"
                     continue
-                except ProviderRateLimited as e:
-                    ctx.budget.release(res)
-                    limiter.settle(ticket, 1)
-                    limiter.block_for(e.retry_after or self._backoff(attempt, None))
-                    rate_limited = True
-                    ctx.calls.append(CallRecord(step, model_id, False, error="429"))
-                    last_error = str(e)
-                    if attempt < self.cfg.max_retries:
+                if not self.circuits[model_id].allow():
+                    ctx.calls.append(CallRecord(step, model_id, False, error="circuit open"))
+                    last_error = f"{model_id}: circuit open"
+                    continue
+                limiter = self.limiters[model_id]
+                out_cap = min(max_tokens, spec.max_output_tokens)
+
+                for attempt in range(self.cfg.max_retries + 1):
+                    remaining = ctx.remaining_s()
+                    if remaining <= 0.5:
+                        raise DeadlineExceeded(f"request deadline reached during step {step!r}")
+                    # 1. money first: refuse before spending anything
+                    try:
+                        res = ctx.budget.reserve(spec, est_in, out_cap)
+                    except (RequestBudgetExceeded, BudgetExhausted) as e:
+                        budget_error = e  # a cheaper fallback may still fit
+                        ctx.calls.append(CallRecord(step, model_id, False, error=e.type))
+                        other_failure = True
+                        break
+                    # 2. rate limit: wait a bounded time, otherwise fall back
+                    try:
+                        ticket = await limiter.acquire(est_in + out_cap,
+                                                       min(self.cfg.rate_limit_max_wait_s, remaining - 0.5))
+                    except LocalRateLimited as e:
+                        ctx.budget.release(res)
+                        rate_limited = True
+                        waits.append(e.wait_s)
+                        last_error = f"{model_id}: {e}"
+                        ctx.calls.append(CallRecord(step, model_id, False, error="local rate limit"))
+                        break
+                    # 3. the call
+                    try:
+                        async with limiter.concurrency():
+                            comp = await self.providers[model_id].complete(
+                                messages, max_tokens=out_cap, temperature=temperature,
+                                json_output=json_output,
+                                timeout_s=max(1.0, min(spec.timeout_s, ctx.remaining_s() - 0.5)))
+                    except ProviderTimeout as e:
+                        cost = ctx.budget.charge_worst_case(res)  # may still be billed
+                        limiter.settle(ticket, est_in + out_cap)
+                        self.circuits[model_id].failure()
+                        ctx.calls.append(CallRecord(step, model_id, False, cost_usd=cost, error="timeout"))
+                        last_error = str(e)
+                        await self._sleep(ctx, self._backoff(attempt, None))
+                        continue
+                    except ProviderRateLimited as e:
+                        ctx.budget.release(res)
+                        limiter.settle(ticket, 1)
+                        limiter.block_for(e.retry_after or self._backoff(attempt, None))
+                        rate_limited = True
+                        ctx.calls.append(CallRecord(step, model_id, False, error="429"))
+                        last_error = str(e)
+                        if attempt < self.cfg.max_retries:
+                            await self._sleep(ctx, self._backoff(attempt, e.retry_after))
+                        continue
+                    except ProviderFatal as e:
+                        ctx.budget.release(res)
+                        limiter.settle(ticket, 1)
+                        self.circuits[model_id].failure()
+                        ctx.calls.append(CallRecord(step, model_id, False, error=f"fatal {e.status}"))
+                        last_error = str(e)
+                        break  # no point retrying the same model
+                    except ProviderError as e:
+                        ctx.budget.release(res)
+                        limiter.settle(ticket, 1)
+                        self.circuits[model_id].failure()
+                        ctx.calls.append(CallRecord(step, model_id, False, error=f"error {e.status}"))
+                        last_error = str(e)
                         await self._sleep(ctx, self._backoff(attempt, e.retry_after))
-                    continue
-                except ProviderFatal as e:
-                    ctx.budget.release(res)
-                    limiter.settle(ticket, 1)
-                    self.circuits[model_id].failure()
-                    ctx.calls.append(CallRecord(step, model_id, False, error=f"fatal {e.status}"))
-                    last_error = str(e)
-                    break  # no point retrying the same model
-                except ProviderError as e:
-                    ctx.budget.release(res)
-                    limiter.settle(ticket, 1)
-                    self.circuits[model_id].failure()
-                    ctx.calls.append(CallRecord(step, model_id, False, error=f"error {e.status}"))
-                    last_error = str(e)
-                    await self._sleep(ctx, self._backoff(attempt, e.retry_after))
-                    continue
+                        continue
 
-                tin = comp.input_tokens if comp.input_tokens is not None else est_in
-                tout = comp.output_tokens if comp.output_tokens is not None else estimate_tokens(comp.text)
-                cost = ctx.budget.settle(res, tin, tout)
-                limiter.settle(ticket, tin + tout)
-                try:
-                    parsed = parse(comp.text) if parse else comp.text
-                except BadModelOutput as e:
-                    self.circuits[model_id].failure()
-                    ctx.calls.append(CallRecord(step, model_id, False, tin, tout, cost, comp.latency_ms,
-                                                error="bad output"))
-                    last_error = str(e)
-                    continue
-                self.circuits[model_id].success()
-                ctx.calls.append(CallRecord(step, model_id, True, tin, tout, cost, comp.latency_ms))
-                return comp, parsed
+                    tin = comp.input_tokens if comp.input_tokens is not None else est_in
+                    tout = comp.output_tokens if comp.output_tokens is not None else estimate_tokens(comp.text)
+                    cost = ctx.budget.settle(res, tin, tout)
+                    limiter.settle(ticket, tin + tout)
+                    try:
+                        parsed = parse(comp.text) if parse else comp.text
+                    except BadModelOutput as e:
+                        self.circuits[model_id].failure()
+                        ctx.calls.append(CallRecord(step, model_id, False, tin, tout, cost, comp.latency_ms,
+                                                    error="bad output"))
+                        last_error = str(e)
+                        continue
+                    self.circuits[model_id].success()
+                    ctx.calls.append(CallRecord(step, model_id, True, tin, tout, cost, comp.latency_ms))
+                    return comp, parsed
+
+            if other_failure or not waits:  # budget refusals are final; only queue on rate limits
+                break
+            wait = min(waits) + random.uniform(0.05, 0.5)
+            if wait > ctx.remaining_s() - 5:
+                break
+            await asyncio.sleep(wait)
 
         if budget_error is not None:
             raise budget_error

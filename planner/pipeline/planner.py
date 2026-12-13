@@ -11,6 +11,7 @@ from dataclasses import dataclass
 
 from planner.config import NONE_MODEL, ModelsConfig, PipelineConfig, Selection
 from planner.corpus.index import BM25Index
+from planner.errors import NotReady, PlannerError
 from planner.llm.providers import Message
 from planner.llm.router import CallRecord, RequestContext, Router
 from planner.pipeline import prompts
@@ -80,6 +81,9 @@ class Planner:
     async def plan(self, scenario: str, max_cost_usd: float | None, *, selection: Selection | None = None,
                    step_cache: StepCache | None = None, fallbacks: bool = True,
                    deadline_s: float | None = None) -> PlanResponse:
+        if not self.index.chunks:
+            raise NotReady("no documents are indexed: put the SEBI/NSE documents (or the zip) in "
+                           "data/raw and run `planner ingest`")
         sel = selection or self.selection
         if not fallbacks:
             sel = Selection(steps={k: v.model_copy(update={"fallbacks": []}) for k, v in sel.steps.items()})
@@ -93,6 +97,19 @@ class Planner:
 
         t0 = time.perf_counter()
         run = _Run(self.router.new_context(max_cost_usd, deadline_s), sel, step_cache, [])
+        try:
+            resp = await self._run(scenario, run, t0)
+        except PlannerError as e:
+            e.cost_usd = round(sum(c.cost_usd for c in run.ctx.calls), 8)  # spent before failing
+            raise
+        if self._resp_cache_size:
+            self._resp_cache[ck] = resp.model_copy(deep=True)
+            while len(self._resp_cache) > self._resp_cache_size:
+                self._resp_cache.popitem(last=False)
+        return resp
+
+    async def _run(self, scenario: str, run: _Run, t0: float) -> PlanResponse:
+        sel = run.selection
 
         analysis = await self._step(run, "analyze", [
             Message("system", prompts.ANALYZE_SYSTEM), Message("user", prompts.analyze_user(scenario))])
@@ -121,12 +138,7 @@ class Planner:
                         warnings.append(f"verifier: citations do not support \"{cl.text[:60]}\" "
                                         f"({str(v.get('reason', ''))[:100]})")
 
-        resp = self._assemble(claims, open_qs, draft, evidence, warnings, run, t0)
-        if self._resp_cache_size:
-            self._resp_cache[ck] = resp.model_copy(deep=True)
-            while len(self._resp_cache) > self._resp_cache_size:
-                self._resp_cache.popitem(last=False)
-        return resp
+        return self._assemble(claims, open_qs, draft, evidence, warnings, run, t0)
 
     # ------------------------------------------------------------------ steps
 

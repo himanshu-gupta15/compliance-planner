@@ -15,7 +15,8 @@ router:
   max_retries: 2            # per model, before falling back to the next one
   backoff_base_s: 0.5
   backoff_max_s: 8
-  rate_limit_max_wait_s: 15 # wait this long for our own rate limiter, then fall back
+  rate_limit_max_wait_s: 3  # wait this long for a model's capacity, then try the next model;
+                            # if all are full, queue for the first to free up (within the deadline)
   circuit_failures: 5       # consecutive failures that open a model's circuit
   circuit_cooldown_s: 30
   request_deadline_s: 180

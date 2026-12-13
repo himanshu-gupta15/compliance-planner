@@ -3,19 +3,19 @@
 models:
   - id: fake-cheap
     api: openai
-    base_url: http://localhost:9000/v1
+    base_url: ${FAKE_LLM_URL:-http://localhost:9000/v1}
     model: fake-mid
     price_per_million_tokens: {input: 0.05, output: 0.10}
     limits: {requests_per_minute: 120, tokens_per_minute: 400000}
   - id: fake-strong
     api: anthropic
-    base_url: http://localhost:9000/v1
+    base_url: ${FAKE_LLM_URL:-http://localhost:9000/v1}
     model: fake-good
     price_per_million_tokens: {input: 1.00, output: 4.00}
     limits: {requests_per_minute: 120, tokens_per_minute: 400000}
   - id: fake-flaky
     api: openai
-    base_url: http://localhost:9000/v1
+    base_url: ${FAKE_LLM_URL:-http://localhost:9000/v1}
     model: fake-flaky-good
     price_per_million_tokens: {input: 0.20, output: 0.40}
     limits: {requests_per_minute: 120, tokens_per_minute: 400000}

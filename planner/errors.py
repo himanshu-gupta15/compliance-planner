@@ -10,6 +10,7 @@ class PlannerError(Exception):
         super().__init__(message)
         self.message = message
         self.retry_after = retry_after
+        self.cost_usd: float | None = None  # money already spent on the failed request
 
 
 class InvalidRequest(PlannerError):

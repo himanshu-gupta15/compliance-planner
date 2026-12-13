@@ -7,13 +7,29 @@ Adding or swapping a model is a change to models.yaml only.
 from __future__ import annotations
 
 import os
+import re
 from pathlib import Path
 from typing import Literal
 
 import yaml
 from pydantic import BaseModel, Field, field_validator, model_validator
 
-ROOT = Path(__file__).resolve().parent.parent
+_SRC = Path(__file__).resolve().parent.parent
+# Relative paths are resolved against PLANNER_ROOT, else the source checkout, else the cwd.
+ROOT = Path(os.environ.get("PLANNER_ROOT") or (_SRC if (_SRC / "config").is_dir() else Path.cwd()))
+
+_ENV_REF = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)(?::-([^}]*))?\}")
+
+
+def expand_env(value):
+    """Expand ${VAR} and ${VAR:-default} inside config strings (e.g. base_url)."""
+    if isinstance(value, str):
+        return _ENV_REF.sub(lambda m: os.environ.get(m.group(1)) or (m.group(2) or ""), value)
+    if isinstance(value, dict):
+        return {k: expand_env(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [expand_env(v) for v in value]
+    return value
 
 
 def _env_float(name: str, default: float) -> float:
@@ -122,7 +138,7 @@ class RouterConfig(BaseModel):
     max_retries: int = 2
     backoff_base_s: float = 0.5
     backoff_max_s: float = 8.0
-    rate_limit_max_wait_s: float = 15.0
+    rate_limit_max_wait_s: float = 3.0
     circuit_failures: int = 5
     circuit_cooldown_s: float = 30.0
     request_deadline_s: float = 180.0
@@ -189,7 +205,7 @@ def _load_yaml(path: Path) -> dict:
         data = yaml.safe_load(f) or {}
     if not isinstance(data, dict):
         raise ValueError(f"{path}: expected a mapping at top level")
-    return data
+    return expand_env(data)
 
 
 def load_models(path: Path) -> ModelsConfig:

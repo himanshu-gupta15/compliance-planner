@@ -37,14 +37,17 @@ def create_app(components: Components | None = None) -> FastAPI:
 
     app = FastAPI(title="Compliance Planner", version="0.1.0", lifespan=lifespan)
 
-    def err(status: int, type_: str, message: str, retry_after: float | None = None) -> JSONResponse:
+    def err(status: int, type_: str, message: str, retry_after: float | None = None,
+            cost_usd: float | None = None) -> JSONResponse:
         headers = {"Retry-After": str(int(max(1, retry_after)))} if retry_after else None
-        return JSONResponse(status_code=status, content={"error": {"type": type_, "message": message}},
-                            headers=headers)
+        body: dict = {"type": type_, "message": message}
+        if cost_usd:
+            body["cost_usd"] = cost_usd  # what the failed request had already spent
+        return JSONResponse(status_code=status, content={"error": body}, headers=headers)
 
     @app.exception_handler(PlannerError)
     async def _planner_error(_: Request, e: PlannerError):
-        return err(e.status, e.type, e.message, e.retry_after)
+        return err(e.status, e.type, e.message, e.retry_after, e.cost_usd)
 
     @app.exception_handler(RequestValidationError)
     async def _validation(_: Request, e: RequestValidationError):
