@@ -150,10 +150,14 @@ class Optimizer:
         top = {s: [m for m in self.options[s] if m != NONE_MODEL][-1] for s in self.steps}
         self.log(f"steps: {self.steps}; options (cheapest first): {self.options}")
         self.log(f"screen set: {[x['id'] for x in self.screen]}")
-        self.log("reference: strongest combination")
+        self.log("reference: strongest combination (screen first: cheap, and calibrates cost estimates)")
+        ref_screen = await self.evaluate(top, full=False)
+        if ref_screen is None:
+            return None, False
         ref = await self.evaluate(top, full=True)
         if ref is None:
-            return None, False
+            self.log("! budget does not cover a full evaluation: deciding on the screening set only")
+            ref = ref_screen
         threshold = self.min_quality
         if not self.passes(ref, threshold):
             self.log(f"! the strongest combination scores {ref.quality:.3f} < bar {self.min_quality}; "
@@ -176,6 +180,9 @@ class Optimizer:
                     if scr.quality < threshold - SCREEN_MARGIN or scr.errors > len(self.screen) // 3:
                         continue
                     full = await self.evaluate(combo, full=True)
+                    if full is None and not self.stop.is_set():
+                        full = scr  # budget: decide on the screen result (flagged in the CSV)
+                        self.tried[-1].note += "; decided on screening set only"
                     if self.passes(full, threshold):
                         self.log(f"  -> {step}: {current[step]} replaced by {cand}")
                         current = combo
@@ -188,13 +195,17 @@ class Optimizer:
         return best, bool(best) and threshold >= self.min_quality
 
     def best(self, threshold: float) -> dict[str, str] | None:
-        full = [t for t in self.tried if t.phase == "full" and self.passes(t.summary, threshold)]
-        if not full:
-            fulls = [t for t in self.tried if t.phase == "full" and t.summary]
-            if not fulls:
-                return None
-            return max(fulls, key=lambda t: t.summary.quality).combo
-        return min(full, key=lambda t: (t.summary.cost_per_answer_usd, t.summary.p95_latency_ms)).combo
+        """Cheapest passing combination on the full set; if the budget never allowed a
+        full evaluation, the same on the screening set."""
+        for phase in ("full", "screen"):
+            done = [t for t in self.tried if t.phase == phase and t.summary]
+            if not done:
+                continue
+            passing = [t for t in done if self.passes(t.summary, threshold)]
+            if passing:
+                return min(passing, key=lambda t: (t.summary.cost_per_answer_usd, t.summary.p95_latency_ms)).combo
+            return max(done, key=lambda t: t.summary.quality).combo
+        return None
 
     def fallbacks(self, step: str, chosen: str) -> list[str]:
         """Prefer models proven on this step in passing combinations, then stronger ones."""

@@ -91,8 +91,8 @@ def extract_meta(doc_id: str, pages: list[str]) -> DocMeta:
     head = first[:2500]
     m = DocMeta(doc_id=doc_id, pages=len(pages))
 
-    sebi = re.search(r"Securities and Exchange Board of India|\bSEBI\b", head)
-    nse = re.search(r"National Stock Exchange|\bNSE\b|NSE Clearing", head)
+    sebi = re.search(r"Securities and Exchange Board of India|\bSEBI\b", head, re.I)
+    nse = re.search(r"National Stock Exchange|\bNSE\b|NSE Clearing", head, re.I)
     if sebi and nse:
         m.issuer = "NSE" if nse.start() < sebi.start() else "SEBI"
     elif sebi or nse:

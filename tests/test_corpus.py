@@ -12,6 +12,7 @@ def test_metadata_extracted(corpus):
     assert main.ref == "SEBI/HO/TEST/CIR/2025/0001"
     assert "retail investors" in main.title
     assert main.pages == 2
+    assert docs["00_sebi_algo_2012.pdf"].issuer == "SEBI"  # upper-case letterhead, no "SEBI/" ref
     nse = docs["02_nse_timeline.docx"]
     assert nse.issuer == "NSE" and nse.date == "2025-09-30"
 
