@@ -1,132 +1,61 @@
 # Compliance Planner: write-up
 
-> **TODO before submitting:** fill the sections marked TODO with numbers from a real run
-> (`optimize` → `reports/optimize.csv`, `planner eval` → `reports/eval_summary.json`).
-> Everything else describes what is built and what was measured offline.
+**Read this first.** I did not have the document zip, so unless noted, the numbers below come from 16 official SEBI/NSE algo-trading documents (471 pages) that I downloaded from the public sites (`scripts/fetch_public_corpus.py`). The models are small local ones (Qwen2.5 1.5B, 3B and 7B, 4-bit, on a laptop). Their prices are **notional**: I set them so that cost could be optimised and capped. Other documents go in `data/raw/`; other models go in `config/models.yaml`. Neither needs a code change.
 
-## 1. Pipeline and documents
+## 1. Pipeline and document preparation
 
-`analyze (model) → retrieve (BM25) → draft (model) → check citations (code) → verify (model, optional)`
+`analyze (model) → retrieve (BM25) → draft (model) → check quotes (code) → verify (model, optional)`
 
-- **Analyze** (small model, about 1k tokens). Turns the scenario into actors, the issues it
-  raises, and 6–10 search queries written in circular vocabulary ("empanelment of algo
-  provider"). Users rarely write in regulatory terms; this step bridges the gap cheaply.
-- **Retrieve** (no model, $0). BM25 over page-bounded chunks of about 1,100 characters,
-  each carrying its document's subject. Queries are fused with reciprocal-rank fusion.
-  - Chunks from superseded documents are down-weighted.
-  - For a hit in an amended document, the best passage of the document that amends it is
-    pulled in too.
-  - Lexical search suits this corpus: exact terms like "black box", "static IP" and circular
-    numbers matter, and it needs no embedding model in the configuration.
-- **Draft** (the expensive step). Sees about 14 passages labelled `[E3] document | page |
-  issuer | date | in force / AMENDED by …`. It must cite an evidence id plus a verbatim quote
-  for every plan and not-allowed item. It must move anything unsupported to open questions,
-  and follow the later in-force document when documents conflict, saying which one.
-  Because the model cites evidence ids, not file names, it cannot invent a document or a
-  page.
-- **Check citations** (code, $0). Every quote must occur in the cited passage, exactly or
-  ≥ 0.85 fuzzy; fuzzy matches are replaced by the real source text. Otherwise the citation
-  is dropped. A plan step left without citations is removed; a not-allowed item left
-  without citations becomes an open question.
-- **Verify** (optional model). Judges whether each quote actually supports its claim. The
-  optimizer may switch it off if quality holds without it.
+- **Analyze** turns the scenario into search queries in circular vocabulary. Users say "my app"; circulars say "empanelment of algo provider".
+- **Retrieve** fuses those queries, the scenario and four standing queries (empanelment, tagging, API keys and static IP, running on broker servers) by rank. When a hit is in an amended document, it also pulls the matching passage of the amending one. Without any model queries, standing queries and fusion tuning raised the required rules found from 33 to 37 of 49 (tuned on the same 26 scenarios, so treat this as optimistic). I chose keyword search because exact terms ("static IP", circular numbers) matter here, and it costs nothing.
+- **Draft** cites evidence ids and copies quotes. It never types a file name or page, so it cannot invent one.
+- **Check quotes** is plain code: each quote must occur in the cited passage, or the citation is dropped. A plan step with no citation left is removed; a "not allowed" item becomes an open question.
+- **Verify** asks a model whether the quote supports the claim.
 
-**Document preparation.** PDFs are read page by page. Word files are split on the page
-breaks Word stored at its last render, so page numbers match what a reader sees. Issuer,
-date, circular number and subject are extracted by rules. "Amends" and "supersedes" links
-come from how documents cite each other (by circular number, or "circular dated <date>")
-and the surrounding wording. Each document gets a status: in force, amended or superseded.
-`config/documents.yaml` overrides anything the rules get wrong.
+**Documents.** PDF and Word files are split by page. Issuer, date, circular number and "amends / supersedes" links are read by rules, with corrections in `config/documents.yaml`. This gives each document a status (in force, amended, superseded), and the draft sees newest evidence first, with older rules labelled.
 
-## 2. Model search
+## 2. Model search and results
 
-The search is greedy coordinate descent from the strongest combination:
+Start from the strongest model in every step. Take the most expensive step and try cheaper models, cheapest first; keep the first that meets the bar, then move to the next step and repeat until nothing changes. Candidates are screened on 6 scenarios before a full run on all 26. Results of identical step inputs are cached, so combinations share work, and every call reserves its worst-case cost first, so the search cannot exceed `--budget-usd`.
 
-1. Screen on 6 stratified scenarios, then evaluate on the full set.
-2. Take the most expensive step and try its cheaper models, cheapest first. A candidate
-   gets a full evaluation only if it screens within 0.1 of the bar. Keep the first that
-   passes on the full set.
-3. Move on to the next step; sweep again if anything changed.
+Quality = 0.6 × required rules stated correctly + 0.2 × required citations found + 0.2 × share of claims grounded. An empty answer scores 0.
 
-This costs O(steps × models) evaluations instead of models³.
+**Status: the full search is still running on the laptop (1–2 minutes per answer), so there is no complete table yet.** The finished table will be `reports/optimize.csv`. So far I only have the 6-scenario screen of the strongest combination, run twice before the latest prompt fixes:
 
-A step cache keyed on (step, model, exact input) shares work between combinations with
-the same prefix. In the offline run, switching verify off needed **0** new calls. Every
-call reserves its worst case on a ledger capped at `--budget-usd`, so the search cannot
-overspend. If full evaluations do not fit the budget, it decides on screening results
-and flags this in the CSV.
+| analyze / draft / verify | quality | rules correct | hallucination rate | $/answer (notional) |
+|---|---|---|---|---|
+| 7B / 7B / 7B, run 1 | 0.522 | 0.264 | 0.200 | 0.00132 |
+| 7B / 7B / 7B, run 2 | 0.458 | 0.181 | 0.286 | 0.00134 |
 
-**Results.** TODO: paste the rows of `reports/optimize.csv` from the real run (models,
-quality, hallucination rate, cost per answer, p50/p95, search spend).
+Two things follow. These small models are well below the 0.8 bar, so I expect the search to report that nothing passes. And two runs of the same setup differ by 0.06, so six scenarios can only reject clearly bad candidates.
 
-| analyze | draft | verify | quality | halluc. | $/answer | p50 / p95 ms |
-|---|---|---|---|---|---|---|
-| TODO | | | | | | |
+## 3. Cost per answer
 
-## 3. Cost per answer: before and after
+**Before:** about $0.0013 for the strongest local combination, at notional prices. **After:** not measured yet; it needs the finished search. The draft step drives the cost, because it reads up to 18,000 characters of evidence and writes the longest output. The levers are a cheaper drafter, switching verify off, and the response cache for repeated scenarios.
 
-TODO. "Before" is the strongest combination (row 1 of the CSV); "after" is the selected
-one.
+## 4. A wrong answer, and what I changed
 
-What drives cost: the draft step is about 80% of the tokens (the evidence passages).
-Levers, in order of effect:
+**Invented rule.** Asked about a fintech app using a broker's API, the 7B drafter wrote that the app "must obtain SEBI registration". The passage it cited does not say so. The verify step rejected it and the step was removed. Reading the saved drafts, I found two faults of my own. Example phrases in my prompt were being copied into answers, and the verifier saw the drafter's reasoning instead of the quote, so it also rejected some correct claims. I removed the examples and now show it the quote in context. That scenario now scores 1.0 on required rules with no unsupported claims. Another (a research analyst selling a strategy) still scores 0: the verifier rejects its correct registration step.
 
-- a cheaper drafter where quality allows
-- verify switched off when the deterministic quote check already removes fabricated quotes
-- a small model for analyze
-- the response cache for repeated scenarios
+**Outdated rule.** Asked when the framework starts, the 7B model answered August 1, 2025, although a later circular moving the date to April 1, 2026 was in its evidence. I put the newest evidence first and labelled older rules. The answer moved to October 1, 2025, an intermediate date, so it is **still wrong**. Every quote was real, so the quote check cannot catch this; only the eval did.
 
-## 4. A wrong answer, how it was caught, what changed
+## 5. What broke under load and provider failure
 
-TODO from the real run. To find candidates, look in `reports/eval_answers.jsonl` →
-`unsupported_claims`, and at the response `warnings`.
+Load tests use a fake provider (no model quality involved) with the real documents, 60 requests/minute per model, and 30% HTTP 500s on the first-choice model. The "before" figures come from an earlier run on synthetic documents.
 
-Typical failures and their guards:
-
-| failure | how it is caught | what removes it |
+| test | before | after the fix |
 |---|---|---|
-| Quote paraphrased or invented | Deterministic check: quote not in the passage | Citation dropped |
-| Claim says more than its quote | Verify step or judge | Claim removed |
-| Rule from a superseded circular | Status labels in the evidence headers | Supersession expansion |
+| 60 requests, 25 at a time | 21 of 60 failed with 429: the router gave up when a model's minute was full | 60 of 60 succeed: try each model, then queue for the first free one. p50 3.2 s, p95 58 s (waiting for quota) |
+| Sum of response costs vs ledger | $0.021 apart: requests that failed late had already spent money | equal: errors also report `cost_usd` |
+| 25 in parallel, $0.03 total budget | no bug | 24 served, 1 refused with `budget_exhausted`; $0.025 spent |
 
-## 5. What broke under parallel load or provider failure, and the fixes
-
-These are measured offline: fake provider with 30% HTTP 500s on the primary model, tight
-RPM limits, and `planner loadtest` with 60 requests at concurrency 25.
-
-1. **Bursts failed instead of queuing.** 21 of 60 requests got 429. When a model's
-   60-second window was full, the router waited at most 15 s and then gave up, although
-   the request deadline was 180 s.
-   - **Fix:** try every model in the chain (each waits ≤ 3 s), then queue for the one
-     that frees up first, within the deadline.
-   - **Result:** 60/60 succeed. Every model peaks exactly at its RPM limit, and the
-     provider's own count agrees.
-2. **Cost totals did not reconcile.** The sum of per-response costs was $0.021 below the
-   ledger. Requests that failed at a later step had already paid for earlier steps, and
-   that spend was invisible.
-   - **Fix:** error responses carry `cost_usd`.
-   - **Result:** the sum now equals the ledger exactly (difference 0.0).
-3. **The budget edge is under-used, by design.** With `TOTAL_BUDGET_USD=0.03` and 25
-   parallel requests, 13 got `503 budget_exhausted` at $0.012 spent. Worst-case
-   reservations (conservative token estimate + `max_tokens`) are held while calls are in
-   flight. This trades budget use for a guarantee of never overspending.
-4. **Falling back raises cost.** When the cheap model hit its RPM limit, 4 of 22 drafts
-   fell back to a model 7× more expensive. The fallback order prefers models proven in
-   passing combinations; the per-request cap bounds the worst case.
-
-Other things found by running the system:
-
-- An upper-case letterhead was not recognised as SEBI (now case-insensitive).
-- The optimizer refused to start when the full reference evaluation did not fit the
-  budget (now it screens first).
+No model exceeded its limit. Real documents also broke things the synthetic ones had not: quote matching took seconds per page and blocked the server (now linear time), and an NSE annexure quoted SEBI's circular number and was mistaken for that circular (own number is now read only from the letterhead).
 
 ## 6. Next week
 
-- Hybrid retrieval: BM25 plus embeddings from a configured OpenAI-compatible
-  `/embeddings` model, plus a small reranker.
-- A larger eval set with real page citations, and a judge-calibration set.
-- Shared rate-limit and budget state (Redis) for several replicas.
-- Streaming responses.
-- Prompt caching for the fixed system prompts.
-- Clause-level amendment tracking: which paragraph replaced which, not only which
-  document.
+- Run the search on stronger hosted models, with real prices.
+- Add embeddings and a reranker: 12 of 49 required rules are still not retrieved from the scenario alone.
+- Track amendments by clause, not by document.
+- OCR: one NSE page shows "on brokers' cloud" but its text layer omits it.
+- Have a compliance officer review the 26 eval scenarios, which I wrote from the source text.
+- Move rate-limit and budget state to Redis, so several replicas can share it.
