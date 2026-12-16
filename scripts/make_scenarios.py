@@ -51,7 +51,9 @@ PERMISSION = [(SEBI25, 3, "only after obtaining requisite permission of the stoc
               (MOD, 12, "only after obtaining requisite permission of the stock exchange for each algo"),
               (CONS, 47, "only after obtaining requisite permission of the stock exchange for each algo")]
 SERVERS = [(MOD, 15, "all the strategies shall be run on the brokers servers"),
-           (FAQ, 2, "all the strategies shall be run on the brokers servers")]
+           (FAQ, 2, "all the strategies shall be run on the brokers servers"),
+           (CONS, 46, "should be hosted on brokers’ cloud servers/environment"),
+           (CONS, 52, "all the strategies shall be run on the brokers servers")]
 AGENT = [(SEBI25, 2, "shall act as its agent"), (MOD, 4, "algo provider shall act as its agent"),
          (CONS, 64, "algo provider shall act as its agent")]
 

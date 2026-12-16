@@ -6,8 +6,9 @@ steps:
   verify:  {max_tokens: 1500, temperature: 0.0, optional: true}
 
 retrieval:
-  top_k: 14                 # evidence passages given to the drafter
-  per_query_k: 10
+  top_k: 16                 # evidence passages given to the drafter
+  per_query_k: 20
+  rrf_k: 10                 # small = the best hit of each query counts most
   max_evidence_chars: 18000
   supersession_expansion: true
 

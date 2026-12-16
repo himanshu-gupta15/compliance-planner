@@ -101,3 +101,20 @@ def test_real_world_letterheads():
     assert metas["annex"].ref is None and metas["annex"].date is None  # cited, not its own
     link_documents(metas, texts)
     assert metas["feb"].amended_by == ["ext"]
+
+
+def test_quote_under_wrong_label_is_repointed(corpus):
+    idx = corpus["index"]
+    ev = retrieve(idx, "API key static IP kill switch timeline", [], RetrievalConfig(top_k=5))
+    right = next(e for e in ev if "static IP" in e.chunk.text)
+    wrong = next(e for e in ev if e.chunk.doc_id != right.chunk.doc_id)
+    draft = {"plan": [{"step": "Use unique keys", "why": "", "citations": [
+        {"evidence": wrong.label, "quote": "unique vendor client specific API key and static IP"}]}]}
+    claims, _ = check_citations(draft, ev, idx)
+    assert claims[0].citations[0].document == right.chunk.doc_id
+
+
+def test_newest_evidence_first(corpus):
+    ev = retrieve(corpus["index"], "algo orders kill switch API timeline", [], RetrievalConfig(top_k=6))
+    dates = [corpus["index"].docs[e.chunk.doc_id].date for e in ev]
+    assert dates == sorted(dates, reverse=True)

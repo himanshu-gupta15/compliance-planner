@@ -1,0 +1,28 @@
+# Three local models served by llama.cpp (no keys needed); see README "Local models".
+# They cost nothing to run. The prices are NOTIONAL, in proportion to model size, so that
+# cost per answer and the optimizer's trade-offs mean something: replace them with real ones.
+models:
+  - id: qwen-1.5b
+    api: openai
+    base_url: ${LOCAL_LLM_HOST:-http://localhost}:8081/v1
+    model: qwen2.5-1.5b-instruct
+    price_per_million_tokens: {input: 0.03, output: 0.06}
+    limits: {requests_per_minute: 600, tokens_per_minute: 10000000, max_concurrency: 1}
+    timeout_s: 300
+    json_mode: true
+  - id: qwen-3b
+    api: openai
+    base_url: ${LOCAL_LLM_HOST:-http://localhost}:8083/v1
+    model: qwen2.5-3b-instruct
+    price_per_million_tokens: {input: 0.06, output: 0.12}
+    limits: {requests_per_minute: 600, tokens_per_minute: 10000000, max_concurrency: 1}
+    timeout_s: 300
+    json_mode: true
+  - id: qwen-7b
+    api: openai
+    base_url: ${LOCAL_LLM_HOST:-http://localhost}:8087/v1
+    model: qwen2.5-7b-instruct
+    price_per_million_tokens: {input: 0.15, output: 0.30}
+    limits: {requests_per_minute: 600, tokens_per_minute: 10000000, max_concurrency: 1}
+    timeout_s: 300
+    json_mode: true

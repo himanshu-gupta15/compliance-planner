@@ -30,6 +30,7 @@ from __future__ import annotations
 
 import asyncio
 import csv
+import json
 import statistics
 from collections import defaultdict
 from dataclasses import dataclass
@@ -219,6 +220,18 @@ class Optimizer:
         rest = [m for m in reversed(self.options[step]) if m not in good and m not in (chosen, NONE_MODEL)]
         return good + rest
 
+    def write_answers(self, path: Path) -> None:
+        """Every answer of every evaluated combination, for auditing the scores."""
+        with open(path, "w", encoding="utf-8") as f:
+            for i, t in enumerate(self.tried, 1):
+                for r in (t.summary.results if t.summary else []):
+                    f.write(json.dumps({
+                        "combo_id": i, "phase": t.phase, "models": t.combo, "id": r.id, "error": r.error,
+                        "quality": round(r.score.quality, 4) if r.score else 0,
+                        "missed_key_points": r.score.missed_key_points if r.score else [],
+                        "unsupported": [c.text for c in r.score.claims if not c.supported] if r.score else [],
+                        "answer": r.answer}, ensure_ascii=False) + "\n")
+
     def write_csv(self, path: Path) -> None:
         path.parent.mkdir(parents=True, exist_ok=True)
         with open(path, "w", newline="") as f:
@@ -266,6 +279,7 @@ async def optimize(scenarios: list[dict], *, min_quality: float, budget_usd: flo
         best, meets = await opt.run()
     finally:
         opt.write_csv(csv_path)
+        opt.write_answers(csv_path.with_name(csv_path.stem + "_answers.jsonl"))
     if best is None:
         log("no combination could be evaluated within the budget; config/selected.yaml not written")
         return None, False, opt

@@ -17,7 +17,6 @@ from planner.config import RetrievalConfig
 from planner.corpus.index import BM25Index, Chunk
 
 STATUS_WEIGHT = {"in_force": 1.0, "amended": 0.9, "superseded": 0.6}
-RRF_K = 60
 
 
 @dataclass
@@ -33,7 +32,7 @@ def retrieve(index: BM25Index, scenario: str, queries: list[str], cfg: Retrieval
     for qi, q in enumerate(all_queries):
         weight = 1.5 if qi == 0 else 1.0
         for rank, (ci, _s) in enumerate(index.search(q, cfg.per_query_k)):
-            fused[ci] += weight / (RRF_K + rank)
+            fused[ci] += weight / (cfg.rrf_k + rank)
             best_query_for.setdefault(ci, q)
 
     for ci in list(fused):
@@ -62,13 +61,14 @@ def retrieve(index: BM25Index, scenario: str, queries: list[str], cfg: Retrieval
                     chosen.append(extra)
                     budget -= len(index.chunks[extra].text)
 
-    # stable, readable order: by document date then page
-    def key(ci):
-        c = index.chunks[ci]
-        m = index.docs.get(c.doc_id)
-        return (m.date or "" if m else "", c.doc_id, c.page, ci)
+    # Newest document first (undated last), pages in reading order: models lean on what they
+    # read first, so the rule in force must come before the one it changed.
+    def date_of(ci):
+        m = index.docs.get(index.chunks[ci].doc_id)
+        return (m.date or "") if m else ""
 
-    chosen.sort(key=key)
+    chosen.sort(key=lambda ci: (index.chunks[ci].doc_id, index.chunks[ci].page, ci))
+    chosen.sort(key=date_of, reverse=True)
     return [Evidence(f"E{i}", index.chunks[ci]) for i, ci in enumerate(chosen, 1)]
 
 
@@ -94,8 +94,9 @@ def evidence_block(index: BM25Index, evidence: list[Evidence]) -> str:
         m = index.docs.get(c.doc_id)
         status = "in force"
         if m and m.status != "in_force":
-            newer = ", ".join(m.superseded_by or m.amended_by)
-            status = f"{m.status.upper()} by {newer}"
+            newer = [index.docs[d] for d in (m.superseded_by or m.amended_by) if d in index.docs]
+            changes = "; ".join(f"{n.issuer or ''} {n.date or ''} \"{(n.title or n.doc_id)[:90]}\"" for n in newer)
+            status = f"OLDER RULE, {m.status} by: {changes}"
         hdr = (f"[{e.label}] document: {c.doc_id} | page {c.page} | "
                f"{(m.issuer or '?') if m else '?'} | dated {(m.date or 'unknown') if m else 'unknown'} | {status}")
         if m and m.title:

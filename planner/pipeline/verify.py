@@ -125,6 +125,12 @@ def check_citations(draft: dict, evidence: list[Evidence], index: BM25Index) -> 
                 page = c.page
                 if matched is None:  # chunks overlap; quote may continue on the same page
                     matched = find_quote(quote, index.pages.get(c.doc_id, [""] * c.page)[c.page - 1])
+                if matched is None:  # right quote, wrong label: point it at the passage that has it
+                    for other in evidence:
+                        if other is not ev and (found := find_quote(quote, other.chunk.text)):
+                            matched, c, label = found, other.chunk, other.label
+                            page = c.page
+                            break
                 if matched is None:
                     claim.dropped_citations += 1
                     continue
