@@ -99,3 +99,15 @@ def test_terms_match_at_word_start():
     t = section_texts({"plan": [{"step": "It develops advantages", "why": ""}]})
     assert not key_point_hit({"section": "plan", "match": [["ops"]]}, t)
     assert not key_point_hit({"section": "plan", "match": [["tag"]]}, t)
+
+
+def test_step_cache_survives_interruption(tmp_path):
+    from planner.llm.router import CallRecord
+    from planner.pipeline.planner import StepCache
+
+    path = tmp_path / "steps.jsonl"
+    StepCache(path).put("k", {"plan": []}, [CallRecord("draft", "m", True, 10, 5, 0.1, 20.0)])
+    with open(path, "a") as f:
+        f.write('{"key": "half')  # the process was killed mid-write
+    parsed, calls = StepCache(path).get("k")
+    assert parsed == {"plan": []} and calls[0].cost_usd == 0.1

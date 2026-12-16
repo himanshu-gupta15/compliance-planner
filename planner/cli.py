@@ -178,11 +178,15 @@ def optimize_main(argv: list[str] | None = None) -> int:
     ap.add_argument("--judge", default=None, help="model id used to judge citation support (default: lexical)")
     ap.add_argument("--selected", default=os.environ.get("SELECTED_CONFIG", "config/selected.yaml"))
     ap.add_argument("--csv", default="reports/optimize.csv")
+    ap.add_argument("--fresh", action="store_true", help="ignore step results saved by earlier runs")
     a = ap.parse_args(argv)
     scenarios = load_scenarios(_p(a.eval))
+    cache_path = Settings.from_env().cache_dir / "optimize_steps.jsonl"
+    if a.fresh:
+        cache_path.unlink(missing_ok=True)
     sel, meets, opt = asyncio.run(optimize(scenarios, min_quality=a.min_quality, budget_usd=a.budget_usd,
                                            selected_path=_p(a.selected), csv_path=_p(a.csv), screen_n=a.screen,
-                                           concurrency=a.concurrency, judge_model=a.judge))
+                                           concurrency=a.concurrency, judge_model=a.judge, cache_path=cache_path))
     print(f"wrote {a.csv}" + (f" and {a.selected}" if sel else ""))
     return 0 if meets else 2
 

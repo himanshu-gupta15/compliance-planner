@@ -7,7 +7,8 @@ import hashlib
 import json
 import time
 from collections import OrderedDict
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
+from pathlib import Path
 
 from planner.config import NONE_MODEL, ModelsConfig, PipelineConfig, Selection
 from planner.corpus.index import BM25Index
@@ -27,10 +28,19 @@ STEPS = ("analyze", "draft", "verify")
 class StepCache:
     """Memoises a step's output by (step, model, input). Used by optimize/eval so that
     combinations sharing a prefix (e.g. the same analyze model) do not pay twice.
-    Cost and latency of the original call are kept and attributed on a hit."""
+    Cost and latency of the original call are kept and attributed on a hit. With a `path`
+    every entry is appended to disk, so an interrupted search resumes without paying again."""
 
-    def __init__(self):
+    def __init__(self, path: Path | None = None):
         self._d: dict[str, tuple[object, list[CallRecord]]] = {}
+        self.path = path
+        if path and path.exists():
+            for line in path.read_text(encoding="utf-8").splitlines():
+                try:
+                    e = json.loads(line)
+                    self._d[e["key"]] = (e["parsed"], [CallRecord(**c) for c in e["calls"]])
+                except (ValueError, KeyError, TypeError):
+                    continue  # a line cut off by the interruption
         self.hits = 0
         self._locks: dict[str, asyncio.Lock] = {}
 
@@ -49,6 +59,10 @@ class StepCache:
 
     def put(self, k, parsed, calls):
         self._d[k] = (parsed, calls)
+        if self.path:
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            with open(self.path, "a", encoding="utf-8") as f:
+                f.write(json.dumps({"key": k, "parsed": parsed, "calls": [asdict(c) for c in calls]}) + "\n")
 
 
 @dataclass

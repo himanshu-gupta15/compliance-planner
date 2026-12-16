@@ -25,7 +25,7 @@ that meets a quality bar on the eval set, with a hard cap on what the search may
 
 ```bash
 cp .env.example .env                  # add the API keys of the models you want
-unzip <documents>.zip -d data/raw     # or just copy the zip into data/raw
+cp <documents>.zip data/raw/          # the SEBI/NSE documents; unpacked on first start
 docker compose up --build             # API on http://localhost:8000
 ```
 
@@ -68,6 +68,8 @@ models:
 - A model whose `api_key_env` is not set is skipped. Omit `api_key_env` for local
   servers (Ollama, vLLM, LM Studio).
 - `${VAR}` and `${VAR:-default}` are expanded in any value, e.g. in `base_url`.
+- Models that reject `temperature`, `max_tokens` or `response_format` are adapted to
+  automatically from their error message.
 - **Prices must be right.** Cost caps and the optimizer trust them.
 - Use another file with `MODELS_CONFIG=path/to/models.yaml`.
 
@@ -87,6 +89,22 @@ Before every model call, its worst-case cost (conservative input estimate plus
 could cross a cap is never sent, so parallel requests cannot jointly overspend.
 After the call, the reservation is replaced by the actual cost.
 
+### Local models (no keys)
+
+[config/models.local.yaml](config/models.local.yaml) describes three small open models
+served by [llama.cpp](https://github.com/ggml-org/llama.cpp). These produced the numbers in
+the write-up. Download the GGUF files, then:
+
+```bash
+llama-server -m Qwen2.5-7B-Instruct-Q4_K_M.gguf     --port 8087 -c 14336 -np 1 &
+llama-server -m qwen2.5-3b-instruct-q4_k_m.gguf     --port 8083 -c 14336 -np 1 &
+llama-server -m qwen2.5-1.5b-instruct-q4_k_m.gguf   --port 8081 -c 14336 -np 1 &
+export MODELS_CONFIG=config/models.local.yaml SELECTED_CONFIG=config/selected.local.yaml
+export REQUEST_DEADLINE_S=900        # a laptop needs 1-2 minutes per answer
+```
+
+From Docker, also set `LOCAL_LLM_HOST=http://host.docker.internal`.
+
 ## 3. Documents
 
 ```bash
@@ -95,42 +113,49 @@ planner ingest        # (docker: docker compose run --rm api planner ingest)
 
 This loads every PDF and DOCX in `data/raw` (a zip there is unpacked) and prints, per
 document: issuer, date, circular number, and which documents it amends or supersedes.
-**Check that list.** Correct anything wrong in
-[config/documents.yaml](config/documents.yaml), then run `planner ingest` again.
-Restart the API after re-ingesting.
+**Check that list.** Annexures and FAQs often carry no number or date of their own; add those
+in [config/documents.yaml](config/documents.yaml) and run `planner ingest` again. Restart the
+API after re-ingesting.
+
+**Which documents were used here.** The assignment's zip was not available during
+development. The system was built and evaluated on a stand-in: 16 official SEBI and NSE
+documents (471 pages, PDF and Word) from the regulators' own sites.
+`python scripts/fetch_public_corpus.py` downloads the same set.
+
+**Known limitation.** Some PDFs store a few words in a font with no text mapping, so no text
+extractor can read them (NSE/INVG/67858 p.6 loses "on brokers' cloud"). Scanned pages are
+reported at ingest but not read. Both would need OCR.
 
 ## 4. Run the evaluation
 
 ```bash
-planner eval-check --eval eval/scenarios.jsonl     # do the expected docs and key terms exist in this corpus?
+planner eval-check --eval eval/scenarios.jsonl     # verify the gold citations; no model calls
 planner eval --eval eval/scenarios.jsonl [--judge MODEL_ID]
 ```
 
-`eval-check` needs no model calls. The eval set was written before the HR documents were
-available, so **run `eval-check` first** and fix any `expected_docs` pattern it reports.
-Patterns live in [scripts/make_scenarios.py](scripts/make_scenarios.py); edit them there,
-then run `python scripts/make_scenarios.py`.
+[eval/scenarios.jsonl](eval/scenarios.jsonl) has 26 scenarios: 10 plan, 8 not-allowed, 4 the
+documents do not settle, and 4 where an older document was amended. Each has key points, and
+each key point lists the citations (document, page, quote) that state the rule.
 
-`planner eval` runs the configured selection and writes:
+`eval-check` confirms that every gold quote is on its stated page. **Run it first on a
+different document set**: documents are matched by circular number, not by file name, and it
+reports any that are missing. Edit scenarios in
+[scripts/make_scenarios.py](scripts/make_scenarios.py), then run it.
 
-- `reports/eval.csv`: one row per scenario
-- `reports/eval_summary.json`
-- `reports/eval_answers.jsonl`: every answer, with its unsupported claims
+`planner eval` runs the configured selection and writes `reports/eval.csv` (one row per
+scenario), `reports/eval_summary.json` and `reports/eval_answers.jsonl` (every answer, with its
+unsupported claims).
 
 **How each metric is measured**
 
 | metric | measurement |
 |---|---|
-| accuracy | Share of a scenario's key points found in the right section of the answer (plan / not_allowed / open_questions). Each key point is an AND of OR-groups of stems, so paraphrase still matches. Deterministic and free. |
-| doc recall | Share of the scenario's expected documents cited at least once. |
-| hallucination rate | Unsupported claims ÷ all claims (plan steps + not-allowed items). A claim is unsupported if it has no citation, its quote is not on the cited page of the cited document (re-checked against the raw page text), or the citation does not say what is claimed. The last check uses a judge model with `--judge`; without one, it uses lexical overlap between the claim and the cited page. |
-| quality | 0.6 × accuracy + 0.2 × doc recall + 0.2 × (1 − hallucination rate); a failed answer counts as 0. This is the number `--min-quality` refers to. |
+| accuracy | Share of key points present in the right section of the answer (plan / not_allowed / open_questions). Each is an AND of OR-groups of word stems, so paraphrase matches. Deterministic and free. It checks that a point is made, not that the sentence around it is right. |
+| citation recall | Share of key points for which the answer cites at least one document that states the rule. |
+| hallucination rate | Unsupported claims ÷ all claims (plan steps and not-allowed items). Unsupported means: no citation; the quote is not on the cited page (re-checked against the page text, independently of the pipeline); or the citation does not say what is claimed. The last is decided by a judge model with `--judge`. Without one it uses word overlap between the claim and the text around the quote, which is crude. |
+| quality | 0.6 × accuracy + 0.2 × citation recall + 0.2 × (1 − hallucination rate). An error, or an answer with no claims where some were expected, gets no grounding credit. This is what `--min-quality` refers to. |
 | cost per answer | Mean of `usage.cost_usd`: provider-reported tokens × configured prices, all calls of the answer, retries included. |
 | latency | p50 / p95 of end-to-end time per answer. |
-
-The 22 scenarios ([eval/scenarios.jsonl](eval/scenarios.jsonl)) break down as 9 plan,
-6 not-allowed, 4 that the documents do not settle, and 3 where an older document was
-amended or replaced.
 
 ## 5. Run optimize
 
@@ -139,6 +164,7 @@ optimize --eval eval/scenarios.jsonl --min-quality 0.8 --budget-usd 5 [--judge M
 #  -> config/selected.yaml   the model and fallbacks for each step
 #  -> reports/optimize.csv   every combination tried: quality, accuracy, hallucination rate,
 #                            cost per answer, p50/p95 latency, search spend so far
+#  -> reports/optimize_answers.jsonl   every answer behind those scores
 # docker: docker compose run --rm api optimize --eval eval/scenarios.jsonl --min-quality 0.8 --budget-usd 5
 ```
 
@@ -159,7 +185,8 @@ optimize --eval eval/scenarios.jsonl --min-quality 0.8 --budget-usd 5 [--judge M
 **How the search's spend is capped**
 
 - A step cache keyed on (step, model, exact input) means combinations sharing a prefix
-  never pay twice. Cost is still attributed to each answer, so cost per answer is real.
+  never pay twice. It is kept in `data/cache`, so an interrupted search resumes where it
+  stopped; `--fresh` starts over. Cost is still attributed to each answer, so cost per answer is real.
 - Each evaluation's cost is estimated beforehand and skipped if it would not fit.
 - Every call reserves its worst case on a ledger capped at `--budget-usd`, so the
   search cannot overspend even if the estimates are wrong. If the budget cannot cover
@@ -231,7 +258,7 @@ It retries 429, 502, 503 and 504, timeouts and connection errors, honouring
 ## 8. Tests
 
 ```bash
-pytest -q                          # 39 server tests (offline: synthetic corpus + fake provider)
+pytest -q                          # 49 server tests (offline: synthetic corpus + fake provider)
 cd client && pytest -q tests       # 11 client tests
 # docker: docker compose run --rm api sh -c "pytest -q tests && cd client && pytest -q tests"
 ```
@@ -269,7 +296,8 @@ planner/
   optimize/search.py   model search
   devtools/fake_llm.py offline fake provider
 client/                pip-installable typed client (+ tests)
-config/                models.yaml, models.fake.yaml, pipeline.yaml, documents.yaml, selected.yaml
+config/                models.yaml, models.local.yaml, models.fake.yaml, pipeline.yaml, documents.yaml
 eval/scenarios.jsonl   eval set (generated by scripts/make_scenarios.py)
-docs/WRITEUP.md        design write-up
+scripts/               make_scenarios.py, fetch_public_corpus.py
+docs/WRITEUP.md, .pdf  design write-up
 ```

@@ -62,7 +62,7 @@ class Tried:
 class Optimizer:
     def __init__(self, c: Components, scenarios: list[dict], min_quality: float, *, screen_n: int = 6,
                  concurrency: int = 8, judge_model: str | None = None, max_rounds: int = 2,
-                 log=print):
+                 cache_path: Path | None = None, log=print):
         self.c = c
         self.scenarios = scenarios
         self.min_quality = min_quality
@@ -71,7 +71,7 @@ class Optimizer:
         self.judge = judge_model
         self.max_rounds = max_rounds
         self.log = log
-        self.cache = StepCache()
+        self.cache = StepCache(cache_path)
         self.tried: list[Tried] = []
         self._results: dict[tuple, EvalSummary] = {}
         self.stop = asyncio.Event()
@@ -271,10 +271,10 @@ def fmt(combo: dict[str, str]) -> str:
 
 async def optimize(scenarios: list[dict], *, min_quality: float, budget_usd: float, selected_path: Path,
                    csv_path: Path, screen_n: int = 6, concurrency: int = 8, judge_model: str | None = None,
-                   components: Components | None = None, log=print) -> tuple[Selection | None, bool, Optimizer]:
+                   cache_path: Path | None = None, components: Components | None = None, log=print) -> tuple[Selection | None, bool, Optimizer]:
     c = components or build_components(ledger=BudgetLedger(budget_usd), response_cache=False)
     opt = Optimizer(c, scenarios, min_quality, screen_n=screen_n, concurrency=concurrency,
-                    judge_model=judge_model, log=log)
+                    judge_model=judge_model, cache_path=cache_path, log=log)
     try:
         best, meets = await opt.run()
     finally:
