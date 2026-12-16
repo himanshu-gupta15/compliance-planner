@@ -165,3 +165,49 @@ async def test_missing_key_model_is_skipped():
     r = Router(cfg, RouterConfig(), BudgetLedger(1), transport=httpx.MockTransport(s))
     _, comp, _ = await call(r, ["nokey", "b"])
     assert comp.model_id == "b"
+
+
+async def test_adapts_to_models_that_reject_parameters():
+    bodies = []
+
+    def handler(req: httpx.Request):
+        b = json.loads(req.content)
+        bodies.append(b)
+        if "max_tokens" in b:
+            return httpx.Response(400, json={"error": "Use 'max_completion_tokens' instead of 'max_tokens'"})
+        if "temperature" in b:
+            return httpx.Response(400, json={"error": "temperature is not supported with this model"})
+        return httpx.Response(200, json=ok_body())
+
+    r = router(models("a"), handler)
+    ctx, _, parsed = await call(r, ["a"])
+    assert parsed == {"ok": True} and len(bodies) == 3
+    assert "max_completion_tokens" in bodies[-1] and "temperature" not in bodies[-1]
+    await call(r, ["a"])
+    assert len(bodies) == 4  # learned: the next call works first time
+    assert r.ledger.snapshot()["calls"] == 2
+
+
+async def test_timeout_tokens_match_ledger():
+    s = Script({"a": ["timeout"], "b": ["ok"]})
+    r = router(models("a", "b"), s)
+    ctx, _, _ = await call(r, ["a", "b"])
+    snap = r.ledger.snapshot()
+    assert sum(c.input_tokens for c in ctx.calls) == snap["input_tokens"]
+    assert sum(c.output_tokens for c in ctx.calls) == snap["output_tokens"]
+    assert sum(c.cost_usd for c in ctx.calls) == pytest.approx(snap["spent_usd"])
+
+
+def test_empty_draft_is_a_failed_call():
+    from planner.errors import BadModelOutput
+    from planner.pipeline.planner import _validated
+
+    with pytest.raises(BadModelOutput):
+        _validated("draft", {})
+    assert _validated("draft", {"plan": [], "open_questions": [{"question": "?"}]})
+
+
+def test_hindi_is_not_underestimated():
+    from planner.llm.budget import estimate_tokens
+
+    assert estimate_tokens("नियम" * 100) >= 1000
