@@ -26,7 +26,8 @@ PER_MESSAGE_OVERHEAD_TOKENS = 8
 
 
 def estimate_tokens(text: str) -> int:
-    return math.ceil(len(text) / CHARS_PER_TOKEN_CONSERVATIVE)
+    non_ascii = sum(1 for ch in text if ord(ch) > 127)  # Hindi etc.: up to ~3 tokens per character
+    return math.ceil((len(text) - non_ascii) / CHARS_PER_TOKEN_CONSERVATIVE) + 3 * non_ascii
 
 
 def estimate_input_tokens(message_texts: list[str]) -> int:

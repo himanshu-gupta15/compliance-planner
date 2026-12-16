@@ -1,28 +1,26 @@
 """Scoring one answer against one eval scenario.
 
-Scenario format (one JSON object per line of eval/scenarios.jsonl):
+Scenario format (one JSON object per line of eval/scenarios.jsonl, see scripts/make_scenarios.py):
 {
-  "id": "S01",
-  "category": "plan | not_allowed | unsettled | amended",
-  "scenario": "...",
+  "id": "S01", "category": "plan | not_allowed | unsettled | amended", "scenario": "...",
   "key_points": [
-    {"id": "K1", "section": "plan | not_allowed | open_questions | any",
-     "desc": "what a correct answer must say",
-     "match": [["empanel"], ["algo provider", "algorithm provider"]]}   # AND of OR-groups
-  ],
-  "expected_docs": [{"doc": "<substring of filename, circular number or subject>", "why": "..."}]
+    {"id": "K1", "section": "plan | not_allowed | open_questions | any", "desc": "...",
+     "match": [["empanel"], ["algo provider", "vendor"]],            # AND of OR-groups
+     "citations": [{"doc": "2025/0000013", "page": 3, "quote": "..."}]}  # any one of these
+  ]
 }
 
 Metrics
-- accuracy (key-point recall): share of key points whose terms all appear (each
-  OR-group at least once) in the right section of the answer. Deterministic,
-  free, reproducible; the terms are written to accept paraphrase.
-- doc recall: share of expected documents cited at least once.
-- hallucination rate: share of claims (plan steps + not-allowed items) that are
-  unsupported: no citation, a quote not found on the cited page, or (with a
-  judge model) a citation the judge says does not support the claim. Without a
-  judge, "support" falls back to lexical overlap between claim and cited page.
-- quality = 0.6 * accuracy + 0.2 * doc recall + 0.2 * (1 - hallucination rate).
+- accuracy: share of key points whose term groups all occur (at the start of a word) in the
+  right section of the answer. Deterministic and free.
+- citation recall: share of key points with gold citations for which the answer cites at least
+  one of the documents that state the rule.
+- hallucination rate: unsupported claims / claims (plan steps + not-allowed items). A claim is
+  unsupported if it has no citation, if its quote is not on the cited page, or if the citation
+  does not say what is claimed. The last is decided by a judge model, or without one by word
+  overlap between the claim and the text around the quote.
+- quality = 0.6 accuracy + 0.2 citation recall + 0.2 grounding, where grounding is
+  1 - hallucination rate, and 0 for an answer with no claims where claims were expected.
 """
 from __future__ import annotations
 
@@ -32,8 +30,9 @@ from dataclasses import dataclass, field
 from planner.corpus.index import BM25Index, tokenize
 from planner.pipeline.verify import find_quote
 
-W_ACC, W_DOC, W_GROUND = 0.6, 0.2, 0.2
-LEXICAL_SUPPORT_MIN = 0.25
+W_ACC, W_CITE, W_GROUND = 0.6, 0.2, 0.2
+LEXICAL_SUPPORT_MIN = 0.4
+SUPPORT_WINDOW_CHARS = 400
 
 
 def _norm(s: str) -> str:
@@ -55,7 +54,7 @@ def key_point_hit(kp: dict, texts: dict[str, str]) -> bool:
     if section == "not_allowed" and not text.strip():
         return False
     for group in kp.get("match", []):
-        if not any(_norm(term) in text for term in group):
+        if not any(re.search(r"(?<![a-z0-9])" + re.escape(_norm(term)), text) for term in group):
             return False
     return True
 
@@ -81,11 +80,12 @@ class ClaimCheck:
 @dataclass
 class AnswerScore:
     accuracy: float
-    doc_recall: float
+    citation_recall: float
     claims: list[ClaimCheck] = field(default_factory=list)
     missed_key_points: list[str] = field(default_factory=list)
-    missed_docs: list[str] = field(default_factory=list)
+    missed_citations: list[str] = field(default_factory=list)
     unresolved_docs: list[str] = field(default_factory=list)
+    claims_expected: bool = False
 
     @property
     def unsupported(self) -> int:
@@ -96,8 +96,14 @@ class AnswerScore:
         return self.unsupported / len(self.claims) if self.claims else 0.0
 
     @property
+    def grounding(self) -> float:
+        if not self.claims and self.claims_expected:
+            return 0.0  # saying nothing must not score as "no hallucinations"
+        return 1 - self.hallucination_rate
+
+    @property
     def quality(self) -> float:
-        return W_ACC * self.accuracy + W_DOC * self.doc_recall + W_GROUND * (1 - self.hallucination_rate)
+        return W_ACC * self.accuracy + W_CITE * self.citation_recall + W_GROUND * self.grounding
 
 
 def deterministic_claim_checks(answer: dict, index: BM25Index) -> list[tuple[dict, str, list[dict], ClaimCheck]]:
@@ -124,38 +130,40 @@ def deterministic_claim_checks(answer: dict, index: BM25Index) -> list[tuple[dic
     return out
 
 
-def lexical_support(claim: str, citations: list[dict], index: BM25Index) -> bool:
-    ct = set(tokenize(claim))
-    if not ct:
+def lexical_support(item: dict, citations: list[dict], index: BM25Index) -> bool:
+    """Do the claim's words occur around the quote? Crude: used only without a judge."""
+    claim = set(tokenize(item.get("step") or item.get("what") or ""))
+    if not claim:
         return True
-    page_toks: set[str] = set()
+    near: set[str] = set()
     for c in citations:
-        pages = index.pages.get(c["document"], [])
-        page_toks |= set(tokenize(c.get("quote", "") + " " + (pages[c["page"] - 1] if pages else "")))
-    return len(ct & page_toks) / len(ct) >= LEXICAL_SUPPORT_MIN
+        page = " ".join(index.pages[c["document"]][c["page"] - 1].split())
+        at = max(0, page.lower().find(" ".join(c["quote"].lower().split())[:40]))
+        near |= set(tokenize(page[max(0, at - SUPPORT_WINDOW_CHARS): at + len(c["quote"]) + SUPPORT_WINDOW_CHARS]))
+    return len(claim & near) / len(claim) >= LEXICAL_SUPPORT_MIN
 
 
 def score_answer(scn: dict, answer: dict, index: BM25Index, judge_verdicts: dict[int, bool] | None = None
                  ) -> AnswerScore:
     texts = section_texts(answer)
     kps = scn.get("key_points", [])
-    missed = [kp.get("id", kp.get("desc", "?")) for kp in kps if not key_point_hit(kp, texts)]
+    missed = [kp["id"] for kp in kps if not key_point_hit(kp, texts)]
     acc = 1 - len(missed) / len(kps) if kps else 1.0
 
     cited = {c.get("document") for k in ("plan", "not_allowed") for it in answer.get(k, [])
              for c in it.get("citations", [])}
-    found, missed_docs, unresolved = 0, [], []
-    for ed in scn.get("expected_docs", []):
-        ids = resolve_doc(ed["doc"], index)
-        if not ids:
-            unresolved.append(ed["doc"])
+    n_cite, missed_cites, unresolved = 0, [], []
+    for kp in kps:
+        if not kp.get("citations"):
             continue
-        if cited & set(ids):
-            found += 1
-        else:
-            missed_docs.append(ed["doc"])
-    denom = found + len(missed_docs)
-    doc_recall = found / denom if denom else 1.0
+        docs = {d for c in kp["citations"] for d in resolve_doc(c["doc"], index)}
+        if not docs:
+            unresolved.append(kp["id"])
+            continue
+        n_cite += 1
+        if not cited & docs:
+            missed_cites.append(kp["id"])
+    recall = 1 - len(missed_cites) / n_cite if n_cite else 1.0
 
     claims = []
     for i, (item, claim, good, chk) in enumerate(deterministic_claim_checks(answer, index)):
@@ -163,7 +171,7 @@ def score_answer(scn: dict, answer: dict, index: BM25Index, judge_verdicts: dict
             if judge_verdicts is not None and i in judge_verdicts:
                 if not judge_verdicts[i]:
                     chk = ClaimCheck(chk.kind, claim, False, "judge: citation does not support claim")
-            elif not lexical_support(claim, good, index):
-                chk = ClaimCheck(chk.kind, claim, False, "lexical: claim not reflected in cited page")
+            elif not lexical_support(item, good, index):
+                chk = ClaimCheck(chk.kind, claim, False, "lexical: claim not reflected around the quote")
         claims.append(chk)
-    return AnswerScore(acc, doc_recall, claims, missed, missed_docs, unresolved)
+    return AnswerScore(acc, recall, claims, missed, missed_cites, unresolved, claims_expected=n_cite > 0)

@@ -80,39 +80,30 @@ def cmd_eval(args) -> int:
 
 
 def cmd_eval_check(args) -> int:
-    """Check that every expected document resolves to an indexed document and every
-    key-point term occurs somewhere in the corpus (catches eval specs that cannot match)."""
-    from planner.corpus.index import BM25Index
+    """Verify the gold citations: every one must name an indexed document and its quote must be
+    on the stated page. No model calls."""
     from planner.evaluation.runner import load_scenarios
     from planner.evaluation.scoring import resolve_doc
+    from planner.pipeline.verify import find_quote
+    from planner.service import load_or_build_index
 
-    s = Settings.from_env()
-    if not BM25Index.exists(s.index_dir):
-        print("no index: run `planner ingest` first")
-        return 2
-    idx = BM25Index.load(s.index_dir)
-    corpus = " ".join(" ".join(p) for p in idx.pages.values()).lower().replace("-", " ")
-    corpus = " ".join(corpus.split())
+    idx = load_or_build_index(Settings.from_env())
     scenarios = load_scenarios(_p(args.eval))
-    problems = 0
+    checked = problems = 0
     cats: dict[str, int] = {}
     for scn in scenarios:
-        cats[scn.get("category", "?")] = cats.get(scn.get("category", "?"), 0) + 1
-        for ed in scn.get("expected_docs", []):
-            hits = resolve_doc(ed["doc"], idx)
-            if not hits:
+        cats[scn["category"]] = cats.get(scn["category"], 0) + 1
+        for kp in scn["key_points"]:
+            for c in kp.get("citations", []):
+                checked += 1
+                docs = resolve_doc(c["doc"], idx)
+                on = [(d, i) for d in docs for i, pg in enumerate(idx.pages[d], 1) if find_quote(c["quote"], pg)]
+                if any(i == c["page"] for _, i in on):
+                    continue
                 problems += 1
-                print(f"{scn['id']}: expected doc {ed['doc']!r} matches no indexed document")
-            elif len(hits) > 1 and args.verbose:
-                print(f"{scn['id']}: expected doc {ed['doc']!r} matches {len(hits)} documents: {hits}")
-        for kp in scn.get("key_points", []):
-            for group in kp.get("match", []):
-                if not any(" ".join(t.lower().replace("-", " ").split()) in corpus for t in group):
-                    if kp.get("section") != "open_questions":
-                        problems += 1
-                        print(f"{scn['id']}/{kp.get('id')}: none of {group} occurs anywhere in the corpus")
-    print(f"\n{len(scenarios)} scenarios by category: {cats}")
-    print(f"{problems} problem(s)")
+                why = "no such document" if not docs else (f"quote found instead at {on}" if on else "quote not found")
+                print(f"{scn['id']}/{kp['id']}: {c['doc']} p.{c['page']}: {why}: {c['quote'][:70]!r}")
+    print(f"\n{len(scenarios)} scenarios {cats}; {checked} gold citations checked, {problems} problem(s)")
     return 1 if problems else 0
 
 
@@ -216,7 +207,6 @@ def main(argv: list[str] | None = None) -> int:
     ep.set_defaults(fn=cmd_eval)
     cp = sub.add_parser("eval-check")
     cp.add_argument("--eval", default="eval/scenarios.jsonl")
-    cp.add_argument("--verbose", action="store_true")
     cp.set_defaults(fn=cmd_eval_check)
     lp = sub.add_parser("loadtest")
     lp.add_argument("--url", default="http://localhost:8000")

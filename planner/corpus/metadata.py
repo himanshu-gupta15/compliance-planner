@@ -24,13 +24,20 @@ DATE_PATTERNS = [
     (re.compile(r"\b(\d{1,2})[-/.](\d{1,2})[-/.](\d{4})\b"), ("d", "mnum", "y")),
 ]
 
-# Circular numbers: SEBI/HO/MIRSD/MIRSD-PoD/P/CIR/2025/0000013, CIR/MRD/DP/09/2012,
-# NSE/INVG/67858, SEBI/HO/MRD/DP/CIR/P/2018/62 ...
-REF_RE = re.compile(r"\b(?:SEBI/HO/|NSE/|CIR/|MRD/|SEBI/)[A-Za-z0-9_\-]*(?:/[A-Za-z0-9_\-]+){1,8}")
+# Circular numbers as they appear in real documents: SEBI/HO/MIRSD/MIRSD-PoD/P/CIR/2025/0000013,
+# "CIR/MRD/DP/ 09 /2012" (stray spaces), NSE/INVG/67858, HO/38/12/11(1)2026-MIRSD-POD/I/4360/2026.
+REF_RE = re.compile(r"\b(?:SEBI|NSE|CIR|MRD|HO)(?:\s?/\s?[A-Za-z0-9_()\-]+){2,9}")
 
-SUPERSEDE_WORDS = re.compile(r"supersed|rescind|repeal|stand[s]? withdrawn|is withdrawn|replac", re.I)
-AMEND_WORDS = re.compile(r"amend|modif|partial modification|extend|extension|revis|glide path|"
-                         r"in continuation|postpone|defer", re.I)
+# Words that decide how one document changes another, looked for in the sentence citing it.
+SUPERSEDE_WORDS = re.compile(r"supersed|rescind|repeal|stands? withdrawn|is withdrawn|"
+                             r"replaces (?:the )?(?:earlier|previous|existing)", re.I)
+PARTIAL_WORDS = re.compile(r"relevant provision|paragraph|para\b|partial|modif|no information has been rescinded", re.I)
+AMEND_WORDS = re.compile(r"amend|modif|extend|extension|revis|glide path|postpone|defer|corrigendum|"
+                         r"shall be replaced|compil", re.I)
+# A number or date right after these words belongs to a document being cited, not to this one.
+CITING = re.compile(r"(?:vide|circulars?|circular (?:ref\.? ?)?no\.?|ref\.? ?no\.?|as per|under|reference to|"
+                    r"dated|see|read with)[\s:.]*$", re.I)
+OWN_LABEL = re.compile(r"(?:download ref no|^\s*(?:master )?circular)\s*[:.]?\s*$", re.I | re.M)
 
 
 def all_dates(text: str) -> list[tuple[int, date]]:
@@ -86,6 +93,20 @@ class DocMeta:
         return " | ".join(bits)
 
 
+def clean_ref(r: str) -> str:
+    return re.sub(r"\s*/\s*", "/", r).rstrip("/.-")
+
+
+def _is_ref(r: str) -> bool:
+    """A circular number ends in digits ("SEBI / stock exchanges" is prose)."""
+    return bool(re.search(r"\d{2,}$", clean_ref(r)))
+
+
+def _own(text: str, pos: int) -> bool:
+    before = text[max(0, pos - 40): pos]
+    return bool(OWN_LABEL.search(before)) or not CITING.search(before)
+
+
 def extract_meta(doc_id: str, pages: list[str]) -> DocMeta:
     first = "\n".join(pages[:2])[:6000]
     head = first[:2500]
@@ -100,24 +121,25 @@ def extract_meta(doc_id: str, pages: list[str]) -> DocMeta:
     if re.search(r"master circular", head, re.I):
         m.notes = "master circular"
 
-    d = parse_date(head)
-    m.date = d.isoformat() if d else None
+    sub = re.search(r"\bSub(?:ject)?\s*[:.\-]\s*", first)
+    letterhead = first[: sub.start()] if sub else first[:700]
+    m.ref = next((clean_ref(x.group(0)) for x in REF_RE.finditer(letterhead)
+                  if _is_ref(x.group(0)) and _own(letterhead, x.start())), None)
+    own_date = next((d for pos, d in all_dates(letterhead) if _own(letterhead, pos)), None)
+    m.date = own_date.isoformat() if own_date else None
 
-    refs = [r.rstrip("/.-") for r in REF_RE.findall(first)]
-    refs = [r for r in refs if re.search(r"\d", r)]
-    if refs:
-        m.ref = refs[0]
-    full = "\n".join(pages)
     seen = {norm_ref(m.ref)} if m.ref else set()
-    for r in REF_RE.findall(full):
-        r = r.rstrip("/.-")
-        if re.search(r"\d", r) and norm_ref(r) not in seen:
+    for x in REF_RE.finditer("\n".join(pages)):
+        r = clean_ref(x.group(0))
+        if _is_ref(r) and norm_ref(r) not in seen:
             seen.add(norm_ref(r))
             m.mentions.append(r)
 
-    sub = re.search(r"\b(?:Sub(?:ject)?|Re)\s*[:.\-]\s*(.{10,250}?)(?:\n\n|\n(?=[A-Z0-9]))", first, re.S)
     if sub:
-        m.title = re.sub(r"\s+", " ", sub.group(1)).strip()
+        # the subject may wrap over lines; it ends at a blank line, a numbered paragraph or the body
+        tail = first[sub.end(): sub.end() + 400]
+        end = re.search(r"\n\s*(?:\n|1\s*\.|This is|Dear|To,|SEBI,|In )", tail)
+        m.title = re.sub(r"\s+", " ", tail[: end.start()] if end else tail[:200]).strip()[:250]
     else:
         lines = [ln.strip() for ln in head.split("\n") if len(ln.strip()) > 20]
         m.title = lines[0][:200] if lines else doc_id
@@ -132,9 +154,14 @@ def link_documents(metas: dict[str, DocMeta], texts: dict[str, str]) -> None:
         n = norm_ref(r)
         if n in by_ref:
             return by_ref[n]
-        for k, v in by_ref.items():  # tolerate truncated / prefixed refs
-            if len(n) >= 10 and (k.endswith(n) or n.endswith(k)):
-                return v
+        # circulars get cited with parts missing (NSE drops "/CIR" from SEBI's number):
+        # accept the same issuer prefix and the same last two parts, if unique
+        parts = clean_ref(r).split("/")
+        if len(parts) >= 3 and len(parts[-1]) >= 4:
+            tail, head = norm_ref("/".join(parts[-2:])), norm_ref(parts[0])
+            hits = {v for k, v in by_ref.items() if k.startswith(head) and k.endswith(tail)}
+            if len(hits) == 1:
+                return hits.pop()
         return None
 
     for doc_id, text in texts.items():
@@ -143,28 +170,25 @@ def link_documents(metas: dict[str, DocMeta], texts: dict[str, str]) -> None:
 
         # 1) explicit circular numbers
         for mt in REF_RE.finditer(text):
-            tgt = resolve_ref(mt.group(0).rstrip("/.-"))
+            tgt = resolve_ref(mt.group(0)) if _is_ref(mt.group(0)) else None
             if tgt and tgt != doc_id:
-                ctx = text[max(0, mt.start() - 300): mt.end() + 300]
-                _classify(targets, tgt, ctx)
-        # 2) "circular dated February 04, 2025"
-        for mt in re.finditer(r"circular[s]?\b[^.\n]{0,150}?dated\s+", text, re.I):
-            tail = text[mt.end(): mt.end() + 40]
-            d = parse_date(tail)
-            if not d:
+                _classify(targets, tgt, _sentence(text, mt.start(), mt.end()))
+        # 2) "... circular ... dated February 04, 2025"
+        for mt in re.finditer(r"circular[s]?\b[^.\n]{0,150}?\s?dated\s+", text, re.I):
+            ds = all_dates(text[mt.end(): mt.end() + 40])
+            if not ds or ds[0][0] > 3:
                 continue
-            cands = [m for m in metas.values() if m.date == d.isoformat() and m.doc_id != doc_id]
-            issuer_hint = "SEBI" if "sebi" in text[max(0, mt.start() - 60): mt.end()].lower() else None
-            if issuer_hint:
-                cands = [c for c in cands if c.issuer == issuer_hint] or cands
+            iso = ds[0][1].isoformat()
+            cands = [m for m in metas.values() if m.date == iso and m.doc_id != doc_id]
+            if "sebi" in text[max(0, mt.start() - 60): mt.end()].lower():
+                cands = [c for c in cands if c.issuer == "SEBI"]
             if len(cands) == 1:
-                ctx = text[max(0, mt.start() - 300): mt.end() + 300]
-                _classify(targets, cands[0].doc_id, ctx)
+                _classify(targets, cands[0].doc_id, _sentence(text, mt.start(), mt.end() + 40))
 
         for tgt, rel in targets.items():
             t = metas[tgt]
-            if src.date and t.date and src.date < t.date:
-                continue  # an older document cannot amend a newer one
+            if not src.date or not t.date or src.date <= t.date:
+                continue  # only a later document can change an earlier one
             if rel == "supersedes":
                 _add(src.supersedes, tgt)
                 _add(t.superseded_by, doc_id)
@@ -175,10 +199,19 @@ def link_documents(metas: dict[str, DocMeta], texts: dict[str, str]) -> None:
         recompute_status(m)
 
 
-def _classify(targets: dict[str, str], tgt: str, ctx: str) -> None:
-    if SUPERSEDE_WORDS.search(ctx):
+def _sentence(text: str, start: int, end: int, reach: int = 350) -> str:
+    """The sentence around text[start:end] ("no.", "Ref." and "vs." do not end one)."""
+    left = text[max(0, start - reach): start]
+    cut = [m.end() for m in re.finditer(r"(?<!\bno)(?<!\bRef)(?<!\bref)[.;]\s+(?=[A-Z0-9(])", left)]
+    right = text[end: end + reach]
+    stop = re.search(r"(?<!\bno)(?<!\bRef)(?<!\bref)[.;]\s+(?=[A-Z0-9(])", right)
+    return left[cut[-1] if cut else 0:] + text[start:end] + (right[: stop.start()] if stop else right)
+
+
+def _classify(targets: dict[str, str], tgt: str, sentence: str) -> None:
+    if SUPERSEDE_WORDS.search(sentence) and not PARTIAL_WORDS.search(sentence):
         targets[tgt] = "supersedes"
-    elif AMEND_WORDS.search(ctx) and targets.get(tgt) != "supersedes":
+    elif (AMEND_WORDS.search(sentence) or SUPERSEDE_WORDS.search(sentence)) and targets.get(tgt) != "supersedes":
         targets[tgt] = "amends"
 
 

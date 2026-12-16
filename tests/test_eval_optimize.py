@@ -11,14 +11,11 @@ from tests.conftest import settings_for
 
 SCN = [
     {"id": "T1", "category": "plan", "scenario": "A broker wants to offer algos to retail clients via API.",
-     "key_points": [{"id": "K1", "section": "any", "match": [["empanel"], ["algo provider"]]}],
-     "expected_docs": [{"doc": "2025/0001"}]},
+     "key_points": [{"id": "K1", "section": "any", "match": [["empanel"], ["algo provider"]], "citations": [{"doc": "2025/0001", "page": 1, "quote": "x"}]}]},
     {"id": "T2", "category": "not_allowed", "scenario": "A fintech wants to share one API key across users.",
-     "key_points": [{"id": "K1", "section": "any", "match": [["api key"]]}],
-     "expected_docs": [{"doc": "retail_algo"}]},
+     "key_points": [{"id": "K1", "section": "any", "match": [["api key"]], "citations": [{"doc": "retail_algo", "page": 1, "quote": "x"}]}]},
     {"id": "T3", "category": "amended", "scenario": "When must brokers register algo products under the timeline?",
-     "key_points": [{"id": "K1", "section": "any", "match": [["algo"]]}],
-     "expected_docs": [{"doc": "NSE/TEST/12345"}]},
+     "key_points": [{"id": "K1", "section": "any", "match": [["algo"]], "citations": [{"doc": "NSE/TEST/12345", "page": 1, "quote": "x"}]}]},
 ]
 
 
@@ -41,10 +38,10 @@ def test_hallucination_scoring(corpus):
                     {"step": "Anything", "why": "", "citations": [bad_page]},
                     {"step": "No citation", "why": "", "citations": []}],
            "not_allowed": [], "open_questions": []}
-    sc = score_answer({"key_points": [], "expected_docs": [{"doc": "2025/0001"}]}, ans, idx)
+    sc = score_answer({"key_points": [{"id": "K1", "section": "any", "match": [["api key"]], "citations": [{"doc": "2025/0001"}]}]}, ans, idx)
     assert len(sc.claims) == 3 and sc.unsupported == 2
     assert abs(sc.hallucination_rate - 2 / 3) < 1e-9
-    assert sc.doc_recall == 1.0
+    assert sc.citation_recall == 1.0
     # a judge verdict can overrule a verified quote
     sc2 = score_answer({"key_points": []}, ans, idx, judge_verdicts={0: False})
     assert sc2.unsupported == 3
@@ -90,3 +87,15 @@ async def test_optimize_stops_at_budget(corpus, tmp_path, fake_transport):
                                      csv_path=tmp_path / "o.csv", screen_n=2, components=c, log=lambda *_: None)
     assert c.ledger.snapshot()["spent_usd"] <= budget
     assert any(t.phase == "skipped_budget" or (t.summary and t.summary.budget_exhausted) for t in opt.tried)
+
+
+def test_empty_answer_gets_no_credit(corpus):
+    scn = SCN[0]
+    sc = score_answer(scn, {"plan": [], "not_allowed": [], "open_questions": []}, corpus["index"])
+    assert sc.quality == 0
+
+
+def test_terms_match_at_word_start():
+    t = section_texts({"plan": [{"step": "It develops advantages", "why": ""}]})
+    assert not key_point_hit({"section": "plan", "match": [["ops"]]}, t)
+    assert not key_point_hit({"section": "plan", "match": [["tag"]]}, t)

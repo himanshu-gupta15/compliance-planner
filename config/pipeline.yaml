@@ -19,4 +19,4 @@ router:
                             # if all are full, queue for the first to free up (within the deadline)
   circuit_failures: 5       # consecutive failures that open a model's circuit
   circuit_cooldown_s: 30
-  request_deadline_s: 180
+  request_deadline_s: ${REQUEST_DEADLINE_S:-180}   # raise this for slow local models

@@ -11,7 +11,7 @@ from dataclasses import dataclass
 
 from planner.config import NONE_MODEL, ModelsConfig, PipelineConfig, Selection
 from planner.corpus.index import BM25Index
-from planner.errors import NotReady, PlannerError
+from planner.errors import BadModelOutput, NotReady, PlannerError
 from planner.llm.providers import Message
 from planner.llm.router import CallRecord, RequestContext, Router
 from planner.pipeline import prompts
@@ -149,7 +149,7 @@ class Planner:
         async def call():
             _, parsed = await self.router.complete(
                 run.ctx, step, chain, messages, max_tokens=cfg.max_tokens, temperature=cfg.temperature,
-                json_output=True, parse=lambda t: extract_json(t))
+                json_output=True, parse=lambda t: _validated(step, extract_json(t)))
             return parsed
 
         if run.cache is None:
@@ -229,6 +229,19 @@ class Planner:
     def _cache_key(self, scenario: str, sel: Selection) -> str:
         norm = " ".join(scenario.lower().split())
         return hashlib.sha256((norm + sel.model_dump_json()).encode()).hexdigest()
+
+
+def _validated(step: str, out: dict) -> dict:
+    """Valid JSON of the wrong shape is a failed call (retried, then next model), not an
+    empty 200 answer."""
+    if step == "analyze" and not any(isinstance(q, str) and q.strip() for q in out.get("search_queries") or []):
+        raise BadModelOutput(step, "no search_queries")
+    if step == "draft" and not any(isinstance(out.get(k), list) and out[k]
+                                   for k in ("plan", "not_allowed", "open_questions")):
+        raise BadModelOutput(step, "empty answer")
+    if step == "verify" and not isinstance(out.get("verdicts"), list):
+        raise BadModelOutput(step, "no verdicts")
+    return out
 
 
 def _open_questions(draft: dict) -> list[OpenQuestion]:

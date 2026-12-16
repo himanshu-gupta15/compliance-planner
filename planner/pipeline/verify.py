@@ -13,6 +13,7 @@ questions (not-allowed).
 from __future__ import annotations
 
 import re
+from collections import Counter
 from dataclasses import dataclass, field
 from difflib import SequenceMatcher
 
@@ -32,29 +33,52 @@ def normalize(s: str) -> str:
     return s.strip(" .;:,")
 
 
+def _squash(s: str) -> str:
+    """Letters and digits only: PDF extraction often splits words ("Fronte nd")."""
+    return re.sub(r"[^a-z0-9]", "", s.lower())
+
+
 def find_quote(quote: str, source: str) -> str | None:
-    """Return the matching source text for `quote` (exact or near-verbatim), else None."""
-    q = normalize(quote)
-    if len(q) < 8:
+    """Return the matching source text for `quote` (exact or near-verbatim), else None.
+
+    Runs on the event loop for every citation, so the near-verbatim search must be cheap:
+    one linear pass counts shared words per window, and the expensive character comparison
+    runs only on the best few windows."""
+    sq = _squash(quote)
+    if len(sq) < 8:
         return None
-    src_n = normalize(source)
-    if q in src_n:
+    if sq in _squash(source):
         return quote.strip()
-    # near-verbatim: slide a word window of similar length over the source
     words = source.split()
-    qlen = len(q.split())
-    if qlen == 0 or not words:
+    norm = [_squash(w) for w in words]
+    q = [w for w in (_squash(w) for w in quote.split()) if w]
+    size = len(q)
+    if size < 4 or not words:
         return None
-    best, best_span = 0.0, None
-    for size in {max(1, qlen - 2), qlen, qlen + 2}:
-        for i in range(0, max(1, len(words) - size + 1)):
-            window = " ".join(words[i:i + size])
-            r = SequenceMatcher(None, q, normalize(window), autojunk=False).ratio()
+    need = Counter(q)
+    have: Counter = Counter()
+    shared = 0
+    scored: list[tuple[int, int]] = []
+    for i, w in enumerate(norm):
+        if have[w] < need[w]:
+            shared += 1
+        have[w] += 1
+        if i >= size:
+            out = norm[i - size]
+            have[out] -= 1
+            if have[out] < need[out]:
+                shared -= 1
+        scored.append((shared, max(0, i - size + 1)))
+    top = [(n, i) for n, i in sorted(scored, reverse=True)[:4] if n >= 0.6 * size]
+    best, span = 0.0, None
+    qn = normalize(quote)
+    for _, start in top:
+        for extra in (-2, 0, 2):
+            window = " ".join(words[start: start + max(1, size + extra)])
+            r = SequenceMatcher(None, qn, normalize(window), autojunk=False).ratio()
             if r > best:
-                best, best_span = r, window
-    if best >= FUZZY_MIN and best_span:
-        return best_span.strip()
-    return None
+                best, span = r, window
+    return span.strip() if best >= FUZZY_MIN and span else None
 
 
 @dataclass

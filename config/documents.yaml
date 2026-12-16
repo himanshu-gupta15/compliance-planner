@@ -1,8 +1,20 @@
 # Manual corrections to document metadata found by `planner ingest`.
-# Keys are file names as they appear in data/raw. Anything set here wins.
+# Keys are file names as they appear in data/raw. Anything set here wins; entries for files
+# that are not present are ignored. Annexures and FAQs usually need an entry, because they
+# carry no circular number or date of their own.
 # Fields: issuer, date (YYYY-MM-DD), ref, title, status (in_force|amended|superseded),
 #         supersedes: [file], amends: [file], notes
-documents: {}
-#  "07_nse_circular_timeline.pdf":
-#    amends: ["05_sebi_retail_algo.pdf"]
-#    notes: "extends the implementation date"
+documents:
+  "07_NSE_INVG69255_detailed_operational_modalities.pdf":
+    {issuer: NSE, date: "2025-07-22", ref: NSE/INVG/69255}
+  "08_NSE_INVG69255_annex2_empanelment_criteria.docx":
+    {issuer: NSE, date: "2025-07-22", ref: NSE/INVG/69255}
+  "09_NSE_INVG69255_annex1_algo_provider_undertaking.docx":
+    {issuer: NSE, date: "2025-07-22", ref: NSE/INVG/69255}
+  "10_NSE_INVG69289_corrigendum.pdf":
+    {amends: ["07_NSE_INVG69255_detailed_operational_modalities.pdf"]}
+  "12_NSE_FAQ_retail_algo_2025-11-03.pdf": {date: "2025-11-03"}
+  "14_NSE_INVG73992_2026-04-30.pdf":
+    title: Consolidated Circular for Non-Neat Frontend (NNF) Facility, including retail algo trading
+    amends: ["07_NSE_INVG69255_detailed_operational_modalities.pdf",
+             "08_NSE_INVG69255_annex2_empanelment_criteria.docx"]

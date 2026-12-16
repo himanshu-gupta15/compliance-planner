@@ -224,14 +224,14 @@ class Optimizer:
         with open(path, "w", newline="") as f:
             w = csv.writer(f)
             w.writerow(["combo_id", "phase", *[f"model_{s}" for s in self.steps], "n_scenarios", "quality",
-                        "accuracy", "doc_recall", "hallucination_rate", "cost_per_answer_usd",
+                        "accuracy", "citation_recall", "hallucination_rate", "cost_per_answer_usd",
                         "p50_latency_ms", "p95_latency_ms", "errors", "meets_bar", "search_spend_usd",
                         "note"])
             for i, t in enumerate(self.tried, 1):
                 s = t.summary
                 w.writerow([i, t.phase, *[t.combo[st] for st in self.steps],
                             s.n if s else 0, round(s.quality, 4) if s else "", round(s.accuracy, 4) if s else "",
-                            round(s.doc_recall, 4) if s else "", round(s.hallucination_rate, 4) if s else "",
+                            round(s.citation_recall, 4) if s else "", round(s.hallucination_rate, 4) if s else "",
                             round(s.cost_per_answer_usd, 6) if s else "",
                             round(s.p50_latency_ms) if s else "", round(s.p95_latency_ms) if s else "",
                             s.errors if s else "", (s.quality >= self.min_quality and s.errors == 0) if s else "",

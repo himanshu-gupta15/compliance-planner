@@ -73,3 +73,31 @@ def test_check_citations_drops_invented(corpus):
     assert len(claims[0].citations) == 1 and claims[0].citations[0].page == 2
     assert claims[1].citations == [] and claims[1].dropped_citations == 2
     assert warnings
+
+
+def test_find_quote_is_fast_on_a_miss_and_tolerates_pdf_spacing():
+    import time
+
+    page = " ".join(f"word{i % 97} clause{i % 31}" for i in range(1500))
+    t0 = time.perf_counter()
+    assert find_quote("the regulator permits all such arrangements without any conditions at all", page) is None
+    assert time.perf_counter() - t0 < 0.1
+    assert find_quote("Non-NEAT Frontend facility", "referred to as 'Non -NEAT Fronte nd' facility is")
+
+
+def test_real_world_letterheads():
+    """Formats taken from real SEBI/NSE circulars."""
+    from planner.corpus.metadata import extract_meta, link_documents
+
+    feb = "CIRCULAR\nSEBI/HO/MIRSD/MIRSD-PoD/P/CIR/2025/0000013 February 4, 2025\nSubject: Safer participation\n\n1. x"
+    ext = ("CIRCULAR\nSEBI/HO/MIRSD/MIRSD-PoD/P/CIR/2025/132 September 30, 2025\nSub: Extension of timeline for "
+           "implementation of SEBI Circular dated\nFebruary 04, 2025 on algos\n1. text")
+    annex = ("Annexure I\nDetailed operational modalities\n1.1. SEBI, vide circular no. "
+             "SEBI/HO/MIRSD/MIRSD-PoD/P/CIR/2025/0000013 dated February 4, 2025 issued")
+    old = "CIRCULAR\nCIR/MRD/DP/ 09 /2012 March 30, 2012\nSub: Broad Guidelines\n\n1. y"
+    texts = {"feb": feb, "ext": ext, "annex": annex, "old": old}
+    metas = {k: extract_meta(k, [t]) for k, t in texts.items()}
+    assert metas["old"].ref == "CIR/MRD/DP/09/2012"
+    assert metas["annex"].ref is None and metas["annex"].date is None  # cited, not its own
+    link_documents(metas, texts)
+    assert metas["feb"].amended_by == ["ext"]

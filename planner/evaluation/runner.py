@@ -48,7 +48,7 @@ class EvalSummary:
     n: int
     quality: float
     accuracy: float
-    doc_recall: float
+    citation_recall: float
     hallucination_rate: float
     claims: int
     cost_per_answer_usd: float
@@ -60,7 +60,7 @@ class EvalSummary:
 
     def row(self) -> dict:
         return {"n": self.n, "quality": round(self.quality, 4), "accuracy": round(self.accuracy, 4),
-                "doc_recall": round(self.doc_recall, 4),
+                "citation_recall": round(self.citation_recall, 4),
                 "hallucination_rate": round(self.hallucination_rate, 4), "claims": self.claims,
                 "cost_per_answer_usd": round(self.cost_per_answer_usd, 6),
                 "p50_latency_ms": round(self.p50_latency_ms), "p95_latency_ms": round(self.p95_latency_ms),
@@ -152,7 +152,7 @@ def summarize(results: list[ScenarioResult]) -> EvalSummary:
     return EvalSummary(
         n=n, quality=qual,
         accuracy=sum(r.score.accuracy for r in ok) / n if n else 0.0,
-        doc_recall=sum(r.score.doc_recall for r in ok) / n if n else 0.0,
+        citation_recall=sum(r.score.citation_recall for r in ok) / n if n else 0.0,
         hallucination_rate=unsupported / claims if claims else 0.0,
         claims=claims,
         cost_per_answer_usd=statistics.fmean([r.cost_usd for r in ok]) if ok else 0.0,
@@ -167,17 +167,17 @@ def write_reports(summary: EvalSummary, out_dir: Path, name: str = "eval") -> No
     out_dir.mkdir(parents=True, exist_ok=True)
     with open(out_dir / f"{name}.csv", "w", newline="") as f:
         w = csv.writer(f)
-        w.writerow(["id", "category", "quality", "accuracy", "doc_recall", "claims", "unsupported",
-                    "hallucination_rate", "cost_usd", "latency_ms", "missed_key_points", "missed_docs",
-                    "unresolved_expected_docs", "error"])
+        w.writerow(["id", "category", "quality", "accuracy", "citation_recall", "claims", "unsupported",
+                    "hallucination_rate", "cost_usd", "latency_ms", "missed_key_points", "missed_citations",
+                    "unresolved_key_points", "error"])
         for r in summary.results:
             s = r.score
             w.writerow([r.id, r.category,
                         round(s.quality, 4) if s else 0, round(s.accuracy, 4) if s else 0,
-                        round(s.doc_recall, 4) if s else 0, len(s.claims) if s else 0,
+                        round(s.citation_recall, 4) if s else 0, len(s.claims) if s else 0,
                         s.unsupported if s else 0, round(s.hallucination_rate, 4) if s else "",
                         round(r.cost_usd, 6), round(r.latency_ms),
-                        ";".join(s.missed_key_points) if s else "", ";".join(s.missed_docs) if s else "",
+                        ";".join(s.missed_key_points) if s else "", ";".join(s.missed_citations) if s else "",
                         ";".join(s.unresolved_docs) if s else "", r.error or ""])
     (out_dir / f"{name}_summary.json").write_text(json.dumps(summary.row(), indent=2))
     with open(out_dir / f"{name}_answers.jsonl", "w") as f:

@@ -163,7 +163,7 @@ class Router:
                         cost = ctx.budget.charge_worst_case(res)  # may still be billed
                         limiter.settle(ticket, est_in + out_cap)
                         self.circuits[model_id].failure()
-                        ctx.calls.append(CallRecord(step, model_id, False, cost_usd=cost, error="timeout"))
+                        ctx.calls.append(CallRecord(step, model_id, False, est_in, out_cap, cost, error="timeout"))
                         last_error = str(e)
                         await self._sleep(ctx, self._backoff(attempt, None))
                         continue
@@ -204,6 +204,8 @@ class Router:
                         ctx.calls.append(CallRecord(step, model_id, False, tin, tout, cost, comp.latency_ms,
                                                     error="bad output"))
                         last_error = str(e)
+                        if model_id != chain[-1] or attempt >= 1:
+                            break  # the same prompt at temperature 0 mostly fails again: next model
                         continue
                     self.circuits[model_id].success()
                     ctx.calls.append(CallRecord(step, model_id, True, tin, tout, cost, comp.latency_ms))

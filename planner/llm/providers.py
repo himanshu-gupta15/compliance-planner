@@ -61,13 +61,37 @@ class Provider:
     def __init__(self, spec: ModelSpec, http: httpx.AsyncClient):
         self.spec = spec
         self.http = http
+        # Optional parameters, switched off/over if the model rejects them (see _adapt).
+        self.send_temperature = spec.send_temperature
+        self.max_tokens_param = spec.max_tokens_param
+        self.json_mode = spec.json_mode
+
+    def _adapt(self, resp: httpx.Response) -> bool:
+        """Some models reject `temperature`, want `max_completion_tokens`, or have no JSON
+        mode. Learn that from the 400 and retry, so a new model needs no extra config."""
+        if resp.status_code not in (400, 422):
+            return False
+        msg = resp.text.lower()
+        if self.spec.api == "openai" and self.max_tokens_param == "max_tokens" and "max_completion_tokens" in msg:
+            self.max_tokens_param = "max_completion_tokens"
+            return True
+        if self.send_temperature and "temperature" in msg:
+            self.send_temperature = False
+            return True
+        if self.json_mode and "response_format" in msg:
+            self.json_mode = False
+            return True
+        return False
 
     async def complete(self, messages: list[Message], *, max_tokens: int, temperature: float,
                        json_output: bool, timeout_s: float) -> Completion:
-        url, headers, body = self._build(messages, max_tokens, temperature, json_output)
         t0 = time.perf_counter()
         try:
-            resp = await self.http.post(url, headers=headers, json=body, timeout=timeout_s)
+            for _ in range(4):  # at most one extra call per adaptable parameter; a 400 is not billed
+                url, headers, body = self._build(messages, max_tokens, temperature, json_output)
+                resp = await self.http.post(url, headers=headers, json=body, timeout=timeout_s)
+                if not self._adapt(resp):
+                    break
         except httpx.TimeoutException as e:
             raise ProviderTimeout(self.spec.id, f"timeout after {timeout_s}s") from e
         except httpx.TransportError as e:
@@ -94,11 +118,11 @@ class Provider:
             body: dict = {
                 "model": s.model,
                 "messages": [{"role": m.role, "content": m.content} for m in messages],
-                s.max_tokens_param: max_tokens,
+                self.max_tokens_param: max_tokens,
             }
-            if s.send_temperature:
+            if self.send_temperature:
                 body["temperature"] = temperature
-            if json_output and s.json_mode:
+            if json_output and self.json_mode:
                 body["response_format"] = {"type": "json_object"}
             body.update(s.extra_body)
             return f"{s.base_url}/chat/completions", headers, body
@@ -116,7 +140,7 @@ class Provider:
         }
         if system:
             body["system"] = system
-        if s.send_temperature:
+        if self.send_temperature:
             body["temperature"] = temperature
         body.update(s.extra_body)
         path = "/messages" if s.base_url.endswith("/v1") else "/v1/messages"
