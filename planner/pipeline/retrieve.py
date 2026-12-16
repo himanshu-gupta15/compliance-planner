@@ -26,11 +26,13 @@ class Evidence:
 
 
 def retrieve(index: BM25Index, scenario: str, queries: list[str], cfg: RetrievalConfig) -> list[Evidence]:
-    all_queries = [scenario] + [q for q in queries if isinstance(q, str) and q.strip()][:12]
+    weighted = [(scenario, 1.5)] + [(q, 1.0) for q in queries if isinstance(q, str) and q.strip()][:12]
+    # Core obligations that nearly every algo scenario touches but users rarely mention. They
+    # also keep retrieval usable when a small analyze model writes poor queries.
+    weighted += [(q, 0.7) for q in cfg.standing_queries]
     fused: dict[int, float] = defaultdict(float)
     best_query_for: dict[int, str] = {}
-    for qi, q in enumerate(all_queries):
-        weight = 1.5 if qi == 0 else 1.0
+    for q, weight in weighted:
         for rank, (ci, _s) in enumerate(index.search(q, cfg.per_query_k)):
             fused[ci] += weight / (cfg.rrf_k + rank)
             best_query_for.setdefault(ci, q)

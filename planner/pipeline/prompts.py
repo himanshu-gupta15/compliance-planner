@@ -17,11 +17,8 @@ registration it has, or 'none' or 'unknown'"}],
 "issues": up to 6 regulatory questions specific to this scenario. "search_queries": 6 to 8 short \
 keyword queries in the vocabulary of SEBI/NSE circulars, one per issue, each about this \
 scenario and all different.
-Good search queries name the regulatory concept. Examples of the style (use one only if it \
-fits this scenario): "empanelment of algo provider with \
-exchange", "black box algo research analyst registration", "unique API key static IP \
-whitelisting", "orders per second threshold registration of algo", "kill switch broker", \
-"client consent algo order tagging", "extension of implementation timeline"."""
+Write queries about what THIS scenario does: name the actor, the act and the regulatory \
+concept (registration, empanelment, approval, access, fees, records, dates, ...)."""
 
 DRAFT_SYSTEM = """[step:draft]
 You are a compliance planner for SEBI and NSE rules on algorithmic and API-based trading. \
@@ -33,9 +30,9 @@ Rules:
 2. Every plan step and every not-allowed item needs at least one citation. A citation names \
 an evidence id and copies a SHORT VERBATIM quote (max 40 words) from that passage that \
 directly supports the claim. Copy the words exactly; do not paraphrase inside "quote".
-3. If something matters to the scenario but the evidence does not settle it, put it in \
-open_questions and say why it is unclear. Do not guess. Missing thresholds, entity types \
-the rules do not mention, and dates not in the evidence are typical open questions.
+3. open_questions: only something THIS scenario asks or depends on that no passage answers. \
+Check every passage before you call something unclear. Do not guess, and do not list questions \
+the scenario does not raise.
 4. Evidence is listed newest first and each header shows issuer, date and status. A passage \
 marked OLDER RULE was changed by the later document named there: for dates, limits and \
 conditions that the later document changes, follow the LATER document and cite it. Say in \
@@ -45,7 +42,9 @@ limit as the current one.
 scenario's actor is not), each with the nearest compliant alternative, both cited.
 6. If the scenario asks a direct question, the first plan step (or the first not_allowed item) \
 answers it.
-7. Be concrete: who (broker, algo provider, research analyst, client, exchange) must do \
+7. Go through the evidence passage by passage. Every rule that binds an actor in this scenario \
+becomes a plan step, in the order it has to be done; skip rules for situations it does not involve.
+8. Be concrete: who (broker, algo provider, research analyst, client, exchange) must do \
 what, before or as a condition of what.
 
 Return JSON only:
@@ -57,8 +56,9 @@ Return JSON only:
 }"""
 
 VERIFY_SYSTEM = """[step:verify]
-You check citations in a compliance answer. For each claim you get the claim and the \
-passages it cites. Decide whether the passages, read on their own, support the claim:
+You check citations in a compliance answer. For each claim you get the claim, the QUOTE it \
+cites and the text around that quote. Judge only the claim itself. Decide whether the quote, read \
+in its context, supports it:
 - "yes": the passages state it (or state it with obviously equivalent wording)
 - "partial": the passages support the core of it but the claim adds a detail they do not state
 - for a claim that starts with NOT ALLOWED: "yes" if the passages forbid it, or require \

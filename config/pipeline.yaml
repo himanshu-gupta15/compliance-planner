@@ -11,6 +11,11 @@ retrieval:
   rrf_k: 10                 # small = the best hit of each query counts most
   max_evidence_chars: 18000
   supersession_expansion: true
+  standing_queries:         # core obligations, searched for every scenario at low weight
+    - empanelment of algo provider with exchange
+    - unique client specific API key static IP whitelisted open API
+    - permission of exchange for each algo tagged unique identifier
+    - strategies run on brokers servers
 
 router:
   max_retries: 2            # per model, before falling back to the next one

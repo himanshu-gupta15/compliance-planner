@@ -132,6 +132,7 @@ class RetrievalConfig(BaseModel):
     per_query_k: int = 10
     max_evidence_chars: int = 18000
     supersession_expansion: bool = True
+    standing_queries: list[str] = Field(default_factory=list)  # added to every request at low weight
     rrf_k: int = 60  # rank fusion: small = the best hit of each query counts most
 
 

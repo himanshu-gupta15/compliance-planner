@@ -158,11 +158,10 @@ def claims_for_verifier(claims: list[Claim], evidence: list[Evidence]) -> tuple[
         ids[cid] = cl
         claim_text = cl.text if cl.kind == "plan" else f"NOT ALLOWED: {cl.text}"
         lines.append(f"[{cid}] claim: {claim_text}")
-        if cl.detail:
-            lines.append(f"    reason given: {cl.detail[:300]}")
         for c in cl.citations:
             passage = by_label[c.evidence].chunk.text if c.evidence in by_label else c.quote
-            lines.append(f"    passage ({c.document} p.{c.page}): {_window(passage, c.quote)}")
+            lines.append(f"    QUOTE: {c.quote}")
+            lines.append(f"    context ({c.document} p.{c.page}): {_window(passage, c.quote)}")
     return "\n".join(lines), ids
 
 

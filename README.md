@@ -96,9 +96,9 @@ served by [llama.cpp](https://github.com/ggml-org/llama.cpp). These produced the
 the write-up. Download the GGUF files, then:
 
 ```bash
-llama-server -m Qwen2.5-7B-Instruct-Q4_K_M.gguf     --port 8087 -c 14336 -np 1 &
-llama-server -m qwen2.5-3b-instruct-q4_k_m.gguf     --port 8083 -c 14336 -np 1 &
-llama-server -m qwen2.5-1.5b-instruct-q4_k_m.gguf   --port 8081 -c 14336 -np 1 &
+llama-server -m Qwen2.5-7B-Instruct-Q4_K_M.gguf     --port 8087 -c 14336 -np 1 -cram 0 &
+llama-server -m qwen2.5-3b-instruct-q4_k_m.gguf     --port 8083 -c 14336 -np 1 -cram 0 &
+llama-server -m qwen2.5-1.5b-instruct-q4_k_m.gguf   --port 8081 -c 14336 -np 1 -cram 0 &
 export MODELS_CONFIG=config/models.local.yaml SELECTED_CONFIG=config/selected.local.yaml
 export REQUEST_DEADLINE_S=900        # a laptop needs 1-2 minutes per answer
 ```
@@ -258,7 +258,7 @@ It retries 429, 502, 503 and 504, timeouts and connection errors, honouring
 ## 8. Tests
 
 ```bash
-pytest -q                          # 49 server tests (offline: synthetic corpus + fake provider)
+pytest -q                          # 50 server tests (offline: synthetic corpus + fake provider)
 cd client && pytest -q tests       # 11 client tests
 # docker: docker compose run --rm api sh -c "pytest -q tests && cd client && pytest -q tests"
 ```
