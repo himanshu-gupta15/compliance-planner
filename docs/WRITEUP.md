@@ -20,18 +20,19 @@ Start from the strongest model in every step. Take the most expensive step and t
 
 Quality = 0.6 × required rules stated correctly + 0.2 × required citations found + 0.2 × share of claims grounded. An empty answer scores 0.
 
-**Status: the full search is still running on the laptop (1–2 minutes per answer), so there is no complete table yet.** The finished table will be `reports/optimize.csv`. So far I only have the 6-scenario screen of the strongest combination, run twice before the latest prompt fixes:
+**Status: the full search is still running on the laptop (1–2 minutes per answer), so there is no complete table yet.** The finished table will be `reports/optimize.csv`. So far I only have the 6-scenario screen of the strongest combination:
 
 | analyze / draft / verify | quality | rules correct | hallucination rate | $/answer (notional) |
 |---|---|---|---|---|
-| 7B / 7B / 7B, run 1 | 0.522 | 0.264 | 0.200 | 0.00132 |
-| 7B / 7B / 7B, run 2 | 0.458 | 0.181 | 0.286 | 0.00134 |
+| 7B / 7B / 7B, before the prompt fixes, run 1 | 0.522 | 0.264 | 0.200 | 0.00132 |
+| 7B / 7B / 7B, before the prompt fixes, run 2 | 0.458 | 0.181 | 0.286 | 0.00134 |
+| 7B / 7B / 7B, after the prompt and retrieval fixes | **0.682** | 0.500 | 0.118 | 0.00146 |
 
-Two things follow. These small models are well below the 0.8 bar, so I expect the search to report that nothing passes. And two runs of the same setup differ by 0.06, so six scenarios can only reject clearly bad candidates.
+Two things follow. These small models are still below the 0.8 bar, so I expect the search to report that nothing passes. And two runs of the same setup differ by 0.06, so six scenarios can only reject clearly bad candidates.
 
 ## 3. Cost per answer
 
-**Before:** about $0.0013 for the strongest local combination, at notional prices. **After:** not measured yet; it needs the finished search. The draft step drives the cost, because it reads up to 18,000 characters of evidence and writes the longest output. The levers are a cheaper drafter, switching verify off, and the response cache for repeated scenarios.
+**Before:** about $0.0015 for the strongest local combination, at notional prices. **After:** not measured yet; it needs the finished search. The draft step drives the cost, because it reads up to 18,000 characters of evidence and writes the longest output. The levers are a cheaper drafter, switching verify off, and the response cache for repeated scenarios.
 
 ## 4. A wrong answer, and what I changed
 

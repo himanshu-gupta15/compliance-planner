@@ -160,7 +160,7 @@ unsupported claims).
 ## 5. Run optimize
 
 ```bash
-optimize --eval eval/scenarios.jsonl --min-quality 0.8 --budget-usd 5 [--judge MODEL_ID] [--screen 6]
+optimize --eval eval/scenarios.jsonl --min-quality 0.8 --budget-usd 5 [--judge MODEL_ID] [--screen 6] [--screen-only]
 #  -> config/selected.yaml   the model and fallbacks for each step
 #  -> reports/optimize.csv   every combination tried: quality, accuracy, hallucination rate,
 #                            cost per answer, p50/p95 latency, search spend so far
@@ -258,7 +258,7 @@ It retries 429, 502, 503 and 504, timeouts and connection errors, honouring
 ## 8. Tests
 
 ```bash
-pytest -q                          # 50 server tests (offline: synthetic corpus + fake provider)
+pytest -q                          # 51 server tests (offline: synthetic corpus + fake provider)
 cd client && pytest -q tests       # 11 client tests
 # docker: docker compose run --rm api sh -c "pytest -q tests && cd client && pytest -q tests"
 ```

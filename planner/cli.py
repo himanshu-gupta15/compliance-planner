@@ -174,6 +174,7 @@ def optimize_main(argv: list[str] | None = None) -> int:
     ap.add_argument("--min-quality", type=float, default=0.8)
     ap.add_argument("--budget-usd", type=float, required=True, help="hard cap on what the search may spend")
     ap.add_argument("--screen", type=int, default=6, help="scenarios in the screening subset")
+    ap.add_argument("--screen-only", action="store_true", help="quick search: never run the full eval set")
     ap.add_argument("--concurrency", type=int, default=8)
     ap.add_argument("--judge", default=None, help="model id used to judge citation support (default: lexical)")
     ap.add_argument("--selected", default=os.environ.get("SELECTED_CONFIG", "config/selected.yaml"))
@@ -186,7 +187,8 @@ def optimize_main(argv: list[str] | None = None) -> int:
         cache_path.unlink(missing_ok=True)
     sel, meets, opt = asyncio.run(optimize(scenarios, min_quality=a.min_quality, budget_usd=a.budget_usd,
                                            selected_path=_p(a.selected), csv_path=_p(a.csv), screen_n=a.screen,
-                                           concurrency=a.concurrency, judge_model=a.judge, cache_path=cache_path))
+                                           concurrency=a.concurrency, judge_model=a.judge, screen_only=a.screen_only,
+                                           cache_path=cache_path))
     print(f"wrote {a.csv}" + (f" and {a.selected}" if sel else ""))
     return 0 if meets else 2
 

@@ -111,3 +111,13 @@ def test_step_cache_survives_interruption(tmp_path):
         f.write('{"key": "half')  # the process was killed mid-write
     parsed, calls = StepCache(path).get("k")
     assert parsed == {"plan": []} and calls[0].cost_usd == 0.1
+
+
+async def test_screen_only_never_runs_the_full_set(corpus, tmp_path, fake_transport):
+    c = build_components(settings_for(corpus, tmp_path), ledger=BudgetLedger(0.5), transport=fake_transport,
+                         response_cache=False)
+    sel, _, opt = await optimize(SCN, min_quality=0.0, budget_usd=0.5, selected_path=tmp_path / "s.yaml",
+                                 csv_path=tmp_path / "o.csv", screen_n=2, screen_only=True, components=c,
+                                 log=lambda *_: None)
+    assert sel is not None
+    assert {t.phase for t in opt.tried} == {"screen"}

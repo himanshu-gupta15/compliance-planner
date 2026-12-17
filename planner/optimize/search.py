@@ -61,7 +61,7 @@ class Tried:
 
 class Optimizer:
     def __init__(self, c: Components, scenarios: list[dict], min_quality: float, *, screen_n: int = 6,
-                 concurrency: int = 8, judge_model: str | None = None, max_rounds: int = 2,
+                 concurrency: int = 8, judge_model: str | None = None, max_rounds: int = 2, screen_only: bool = False,
                  cache_path: Path | None = None, log=print):
         self.c = c
         self.scenarios = scenarios
@@ -70,6 +70,7 @@ class Optimizer:
         self.concurrency = concurrency
         self.judge = judge_model
         self.max_rounds = max_rounds
+        self.screen_only = screen_only
         self.log = log
         self.cache = StepCache(cache_path)
         self.tried: list[Tried] = []
@@ -107,6 +108,8 @@ class Optimizer:
     # ------------------------------------------------------------------ evaluation
 
     async def evaluate(self, combo: dict[str, str], full: bool) -> EvalSummary | None:
+        if full and self.screen_only:
+            return None
         key = (tuple(sorted(combo.items())), full)
         if key in self._results:
             return self._results[key]
@@ -157,7 +160,7 @@ class Optimizer:
             return None, False
         ref = await self.evaluate(top, full=True)
         if ref is None:
-            self.log("! budget does not cover a full evaluation: deciding on the screening set only")
+            self.log("! no full evaluation (budget or --screen-only): deciding on the screening set only")
             ref = ref_screen
         threshold = self.min_quality
         if not self.passes(ref, threshold):
@@ -271,10 +274,11 @@ def fmt(combo: dict[str, str]) -> str:
 
 async def optimize(scenarios: list[dict], *, min_quality: float, budget_usd: float, selected_path: Path,
                    csv_path: Path, screen_n: int = 6, concurrency: int = 8, judge_model: str | None = None,
-                   cache_path: Path | None = None, components: Components | None = None, log=print) -> tuple[Selection | None, bool, Optimizer]:
+                   screen_only: bool = False, cache_path: Path | None = None,
+                   components: Components | None = None, log=print) -> tuple[Selection | None, bool, Optimizer]:
     c = components or build_components(ledger=BudgetLedger(budget_usd), response_cache=False)
     opt = Optimizer(c, scenarios, min_quality, screen_n=screen_n, concurrency=concurrency,
-                    judge_model=judge_model, cache_path=cache_path, log=log)
+                    judge_model=judge_model, screen_only=screen_only, cache_path=cache_path, log=log)
     try:
         best, meets = await opt.run()
     finally:
